@@ -93,7 +93,7 @@ def header(plan):
     lines += ["{"+",".join(str(v)+"u" for v in row)+"}," for row in plan["sections"]]
     lines += ["};","static const uint32_t startup_callbacks[]={"]
     lines += [str(v)+"u," for v in t["callbacks"]]
-    lines += ["0};","static const struct {uint32_t address; const char *dll,*name;} startup_slots[]={"]
+    lines += ["0};","static const NativeImportSlot startup_slots[]={"]
     for address,dll,name in plan["iat_slots"]:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+",dll) or not re.fullmatch(r"[A-Za-z0-9_@?$.#-]+",name):
             raise ValueError("Invalid import spelling")
@@ -104,18 +104,19 @@ def header(plan):
 NATIVE = r'''
 #import <CommonCrypto/CommonDigest.h>
 #import "FNVGuestMemory.h"
+#include "NativeImportBinding.h"
 #include "StartupInventory.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/stat.h>
 
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.3",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.5",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
         @"steam_import_count":@(STARTUP_AUTH_IMPORT_COUNT),
-        @"delay_import_present":@(STARTUP_DELAY_IMPORT)} mutableCopy];
+        @"delay_import_present":@(STARTUP_DELAY_IMPORT!=0)} mutableCopy];
     NSURL *exe=[gameRoot URLByAppendingPathComponent:@"TESV.exe"];
     struct stat st;
     if(lstat(exe.fileSystemRepresentation,&st)||!S_ISREG(st.st_mode)||st.st_size!=STARTUP_FILE_SIZE) {
@@ -177,7 +178,24 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     r[@"missing_nonsteam_import_registrations"]=@(missingImports);
     r[@"steam_iat_slots_unmodified"]=@(steamSlots);
     r[@"iat_bound"]=@NO;
-    r[@"error"]=@"Startup blocked: supported Steam authentication and full import binding required";
+    r[@"nonsteam_iat_bound"]=@NO;
+    r[@"nonsteam_iat_bound_count"]=@0;
+    r[@"entry_symbol_present"]=@(rt_has_fn(PRODUCTION_ENTRY));
+    if(!threadOK||!tlsOK||missingCallbacks||missingImports||STARTUP_DELAY_IMPORT){
+        r[@"error"]=@"Startup preparation incomplete; no imports changed";return r;
+    }
+    NativeBindingResult binding=native_bind_imports(startup_slots,
+        sizeof startup_slots/sizeof startup_slots[0]-1,
+        STARTUP_IMAGE_BASE,STARTUP_IMAGE_SIZE);
+    r[@"nonsteam_iat_bound"]=@(binding.verified!=0);
+    r[@"nonsteam_iat_bound_count"]=@(binding.bound);
+    r[@"protected_iat_slots_preserved"]=@(binding.verified!=0 && binding.protected_count==steamSlots);
+    r[@"missing_binding_registrations"]=@(binding.missing);
+    if(!binding.verified){
+        r[@"error"]=@"Native import binding validation failed";return r;
+    }
+    r[@"error"]=@"Non-Steam IAT prepared. Original entry remains blocked pending supported authentication and runtime checks.";
+    // Do not invoke original entry or TLS callbacks; no authentication bypass.
     return r;
 }
 '''
@@ -186,12 +204,12 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.3')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.5')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
     UIButton *prepare=[UIButton buttonWithType:UIButtonTypeSystem];
-    [prepare setTitle:@"Prepare local engine (diagnostics)" forState:UIControlStateNormal];
+    [prepare setTitle:@"Bind native imports (diagnostics)" forState:UIControlStateNormal];
     prepare.translatesAutoresizingMaskIntoConstraints=NO;
     [prepare addTarget:self action:@selector(prepareEngine:) forControlEvents:UIControlEventTouchUpInside];
     prepare.enabled=paths&&dispatchOK;
@@ -211,14 +229,15 @@ def adapt_app(app):
         NSDictionary *result=prepareOriginalImage(self.environment.gameRoot);
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
-        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"StartupDiagnostics.json"] options:NSDataWritingAtomic error:nil];
+        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"ImportBindingDiagnostics.json"] options:NSDataWritingAtomic error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\n%@\n%@",
+            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\n%@\n%@",
                 [result[@"image_mapped"] boolValue]?@"YES":@"NO",
                 [result[@"thread_prepared"] boolValue]?@"YES":@"NO",
                 [result[@"tls_template_verified"] boolValue]?@"YES":@"NO",
+                [result[@"nonsteam_iat_bound"] boolValue]?@"YES":@"NO",result[@"nonsteam_iat_bound_count"]?:@0,
                 result[@"error"]?:@"Game launch blocked",
-                saved?@"StartupDiagnostics.json saved":@"Diagnostic write failed"];
+                saved?@"ImportBindingDiagnostics.json saved":@"Diagnostic write failed"];
             if(!MEM)button.enabled=YES;
         });
     });
