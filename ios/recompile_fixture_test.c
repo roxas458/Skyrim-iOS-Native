@@ -1,4 +1,4 @@
-// Standalone macOS ARM64 execution test for the exact generated fixture
+// Standalone macOS host execution test for the exact generated fixture
 // also linked into the iPhone app. This harness is not the game host.
 #include "rt.h"
 #include <stdio.h>
@@ -35,6 +35,6 @@ int main(void) {
         if(LDV(cpu.r,4)!=(uint32_t)(a+b)||LDV(cpu.r+16,4)!=140) return 2;
         if(LDV(arena+128,4)!=0x00402000u||LDV(arena+132,4)!=a||LDV(arena+136,4)!=b) return 3;
     }
-    puts("PASS: 1024 generated arithmetic/stack trials on native ARM64 (not full x86 differential testing)");
+    puts("PASS: 1024 generated arithmetic/stack trials on macOS host (not full x86 differential testing)");
     return 0;
 }

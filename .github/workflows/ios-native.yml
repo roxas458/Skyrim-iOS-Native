@@ -1,6 +1,14 @@
 name: iOS Native Engine 0.7.0
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS host architecture (iPhone target remains ARM64)
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+        default: macos-15-intel
   push:
     branches: [main]
     paths:
@@ -14,7 +22,7 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -23,10 +31,13 @@ jobs:
       - name: Compile Skyrim engine components for iPhone OS
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
           mkdir -p ios-logs
+          HOST_ARCH="$(uname -m)"
+          case "$HOST_ARCH" in arm64|x86_64) ;; *) exit 1 ;; esac
+          echo "HOST_ARCH=$HOST_ARCH" >> "$GITHUB_ENV"
+          printf 'host=%s\ntarget=arm64-apple-ios18.0\n' "$HOST_ARCH" | tee ios-logs/architecture.log
           python3 ios/check_engine.py --logs ios-logs
-      - name: Generate and execute MacBeth translation on native macOS ARM64
+      - name: Generate and execute MacBeth translation on macOS host
         run: |
           set -euo pipefail
           python3 ios/test_recompile_engine.py | tee ios-logs/engine-review-test.log
@@ -34,9 +45,14 @@ jobs:
           python3 ios/test_engine_validation.py | tee ios-logs/engine-dependency-test.log
           python3 ios/recompile_fixture.py --out "$RUNNER_TEMP/emitter-fixture" 2>&1 | tee ios-logs/recompiler.log
           GEN="$RUNNER_TEMP/emitter-fixture/generated"
-          xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp \
+          xcrun clang -arch "$HOST_ARCH" -std=gnu11 -O2 -I upstream/recomp \
             ios/recompile_fixture_test.c "$GEN"/*.c -o "$RUNNER_TEMP/emitter-test"
-          xcrun lipo "$RUNNER_TEMP/emitter-test" -verify_arch arm64
+          xcrun lipo "$RUNNER_TEMP/emitter-test" -verify_arch "$HOST_ARCH"
+          if [ "$HOST_ARCH" != arm64 ]; then
+            xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp ios/recompile_fixture_test.c "$GEN"/*.c -o "$RUNNER_TEMP/emitter-test-arm64"
+            xcrun lipo "$RUNNER_TEMP/emitter-test-arm64" -verify_arch arm64
+            echo "ARM64 emitter-test: cross-linked only (not executed)" | tee -a ios-logs/architecture.log
+          fi
           "$RUNNER_TEMP/emitter-test" | tee ios-logs/recompiler-native.log
           cp "$GEN/emit_report.json" ios-logs/recompiler-report.json
       - name: Validate native translation inventory and multi-entry execution
@@ -45,17 +61,27 @@ jobs:
           python3 ios/test_translation_audit.py | tee ios-logs/translation-audit-test.log
           python3 ios/recompile_suite.py --out "$RUNNER_TEMP/translation-suite" 2>&1 | tee ios-logs/translation-suite.log
           GEN="$RUNNER_TEMP/translation-suite/generated"
-          xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp \
+          xcrun clang -arch "$HOST_ARCH" -std=gnu11 -O2 -I upstream/recomp \
             ios/recompile_suite_test.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test"
-          xcrun lipo "$RUNNER_TEMP/translation-test" -verify_arch arm64
+          xcrun lipo "$RUNNER_TEMP/translation-test" -verify_arch "$HOST_ARCH"
+          if [ "$HOST_ARCH" != arm64 ]; then
+            xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp ios/recompile_suite_test.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test-arm64"
+            xcrun lipo "$RUNNER_TEMP/translation-test-arm64" -verify_arch arm64
+            echo "ARM64 translation-test: cross-linked only (not executed)" | tee -a ios-logs/architecture.log
+          fi
           "$RUNNER_TEMP/translation-test" | tee ios-logs/translation-native.log
           cp "$RUNNER_TEMP/translation-suite/inventory.json" ios-logs/translation-inventory.json
-      - name: Execute XAudio2 mixer regression tests on ARM64
+      - name: Execute XAudio2 mixer regression tests on macOS host
         run: |
           set -euo pipefail
-          xcrun clang -arch arm64 -std=gnu11 -O2 -DFNV_STRICT_AUDIO_CLOCK \
+          xcrun clang -arch "$HOST_ARCH" -std=gnu11 -O2 -DFNV_STRICT_AUDIO_CLOCK \
             -I macos macos/FNVXAudioMixer.c ios/xaudio_mixer_test.c -o "$RUNNER_TEMP/xaudio-test"
-          xcrun lipo "$RUNNER_TEMP/xaudio-test" -verify_arch arm64
+          xcrun lipo "$RUNNER_TEMP/xaudio-test" -verify_arch "$HOST_ARCH"
+          if [ "$HOST_ARCH" != arm64 ]; then
+            xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp -DFNV_STRICT_AUDIO_CLOCK -I macos macos/FNVXAudioMixer.c ios/xaudio_mixer_test.c -o "$RUNNER_TEMP/xaudio-test-arm64"
+            xcrun lipo "$RUNNER_TEMP/xaudio-test-arm64" -verify_arch arm64
+            echo "ARM64 xaudio-test: cross-linked only (not executed)" | tee -a ios-logs/architecture.log
+          fi
           "$RUNNER_TEMP/xaudio-test" | tee ios-logs/xaudio-mixer-test.log
       - name: Link native MacBeth Runtime probe (not a game)
         run: |

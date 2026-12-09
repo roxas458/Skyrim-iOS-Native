@@ -1,4 +1,4 @@
-// Native ARM64 tests for the actual XAudio2 queue/mixer (no game inputs).
+// Host-native tests for the actual XAudio2 queue/mixer (no game inputs).
 #include "FNVNativeMedia.h"
 #include <stdio.h>
 #include <math.h>

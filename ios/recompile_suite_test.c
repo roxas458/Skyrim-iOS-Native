@@ -41,6 +41,6 @@ int main(void){
                LDV(arena+ptr+4,4)!=0xa5a5a5a5u)return 4;
         }
     }
-    puts("PASS: 6144 native arithmetic, memory and dispatch trials; no game code");
+    puts("PASS: 6144 host-native arithmetic, memory and dispatch trials; no game code");
     return 0;
 }

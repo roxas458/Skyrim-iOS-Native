@@ -73,3 +73,8 @@ An optional `--reference` points to a separate original installation verified th
 Adds an emitter inventory audit (entry presence, address ordering and uniqueness, symbol/address pairing, skipped functions, fallback stubs, source hashes). Private generation, if separately authorized and accepted by the existing input gate, records this audit. Static inventory success is not behavioral verification. The existing game generation gate is unchanged.
 
 CI emits three independent P-code functions for addition, memory XOR and multiplication, then compiles and executes 6144 synthetic ARM64 trials with address dispatch, stack checks and memory sentinels. These are authored arithmetic tests, not an original x86 differential or game execution. No new game binary, game-derived source or authentication replacement is included. Original TESV.exe generation remains blocked when ordinary Steam authentication has not been validated. The public IPA is still a probe.
+
+
+## Temporary Intel CI fallback
+
+Push builds use macos-15-intel while ARM64 runner capacity is limited. Manual dispatch offers macos-15 for native ARM64 execution. Intel runs execute regression binaries on x86_64 and separately cross-link ARM64 test binaries without executing them. The iPhone SDK target, final IPA ARM64 and iOS platform verification remain unchanged. Architecture evidence is recorded in architecture.log. This is not device or ARM64 behavioral verification when the host is Intel.
