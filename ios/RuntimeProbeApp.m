@@ -43,7 +43,7 @@ extern int fnv_ios_runtime_probe(void);
         [self.status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor]
     ]];
     fnv_ios_attach_surface(self.metalView);
-    self.status.text=@"Skyrim Native 0.6.1\nRuntime test only — original game not yet launchable";
+    self.status.text=@"Skyrim Native 0.7.0\nRuntime test only — original game not yet launchable";
     self.environment=[FNVGameplayEnvironment new];
     NSError *error=nil;
     self.environmentReady=[self.environment prepare:&error];

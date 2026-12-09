@@ -1,4 +1,4 @@
-name: iOS Native Engine 0.6.1
+name: iOS Native Engine 0.7.0
 on:
   workflow_dispatch:
   push:
@@ -39,6 +39,17 @@ jobs:
           xcrun lipo "$RUNNER_TEMP/emitter-test" -verify_arch arm64
           "$RUNNER_TEMP/emitter-test" | tee ios-logs/recompiler-native.log
           cp "$GEN/emit_report.json" ios-logs/recompiler-report.json
+      - name: Validate native translation inventory and multi-entry execution
+        run: |
+          set -euo pipefail
+          python3 ios/test_translation_audit.py | tee ios-logs/translation-audit-test.log
+          python3 ios/recompile_suite.py --out "$RUNNER_TEMP/translation-suite" 2>&1 | tee ios-logs/translation-suite.log
+          GEN="$RUNNER_TEMP/translation-suite/generated"
+          xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp \
+            ios/recompile_suite_test.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test"
+          xcrun lipo "$RUNNER_TEMP/translation-test" -verify_arch arm64
+          "$RUNNER_TEMP/translation-test" | tee ios-logs/translation-native.log
+          cp "$RUNNER_TEMP/translation-suite/inventory.json" ios-logs/translation-inventory.json
       - name: Execute XAudio2 mixer regression tests on ARM64
         run: |
           set -euo pipefail

@@ -66,3 +66,10 @@ py -3 ios/boot_preflight.py --exe C:\SkyrimImport\TESV.exe --data C:\SkyrimImpor
 ```
 
 An optional `--reference` points to a separate original installation verified through its legitimate distributor; it compares file bytes without executing or changing either copy. A match is not a publisher signature or an iOS authentication result. Never use an unknown downloaded EXE/DLL as a trusted reference. The tool does not approve generation, bypass authentication, or link original game code. Current public IPA remains a synthetic runtime probe; no original game was run on an iPhone. The native authentication and original-link blockers remain explicit even when all local metadata checks succeed.
+
+
+# 0.7.0 — Native Engine Recompilation preparation
+
+Adds an emitter inventory audit (entry presence, address ordering and uniqueness, symbol/address pairing, skipped functions, fallback stubs, source hashes). Private generation, if separately authorized and accepted by the existing input gate, records this audit. Static inventory success is not behavioral verification. The existing game generation gate is unchanged.
+
+CI emits three independent P-code functions for addition, memory XOR and multiplication, then compiles and executes 6144 synthetic ARM64 trials with address dispatch, stack checks and memory sentinels. These are authored arithmetic tests, not an original x86 differential or game execution. No new game binary, game-derived source or authentication replacement is included. Original TESV.exe generation remains blocked when ordinary Steam authentication has not been validated. The public IPA is still a probe.

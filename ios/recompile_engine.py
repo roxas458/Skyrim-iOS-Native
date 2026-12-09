@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 from pe_metadata import PE32, EXPECTED_FIXED_VERSION, EXPECTED_VERSION
+from translation_audit import audit
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS=ROOT/"tools/ghidra"
@@ -125,7 +126,9 @@ def generate(exe,out,headless,expected):
         raise ValueError("No native functions emitted")
     if sha(exe)!=report["sha256"]:
         raise ValueError("Executable changed during analysis")
-    report.update({"generation_complete":True,"emitted_entries":coverage["emitted"],
+    pe=PE32(exe.read_bytes())
+    inventory=audit(generated,pe.base+pe.entry)
+    report.update({"translation_inventory":inventory,"generation_complete":True,"emitted_entries":coverage["emitted"],
                    "skipped_functions":coverage["skipped"],"emitter_sha256":sha(EMITTER),
                    "flaglive_sha256":sha(EMITTER.with_name("flaglive.py")),
                    "exact_build_verified":False,"game_build_ready":False})
