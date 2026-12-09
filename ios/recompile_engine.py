@@ -13,6 +13,7 @@ import re
 import struct
 import subprocess
 import sys
+from pe_metadata import PE32, EXPECTED_FIXED_VERSION, EXPECTED_VERSION
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS=ROOT/"tools/ghidra"
@@ -29,38 +30,55 @@ def inspect(path):
     if not 1024<=path.stat().st_size<=MAX_FILE:
         raise ValueError("Unexpected executable size")
     data=path.read_bytes()
-    def u16(o): return struct.unpack_from("<H",data,o)[0]
-    def u32(o): return struct.unpack_from("<I",data,o)[0]
-    if data[:2]!=b"MZ": raise ValueError("Not a PE executable")
-    pe=u32(0x3c)
-    if pe<64 or pe+24>len(data) or data[pe:pe+4]!=b"PE\0\0":
-        raise ValueError("Invalid PE header")
-    machine,count,optsz=u16(pe+4),u16(pe+6),u16(pe+20)
-    opt=pe+24
-    if machine!=0x14c or optsz<96 or not 1<=count<=96 or u16(opt)!=0x10b:
-        raise ValueError("Expected 32-bit x86 PE")
-    if opt+optsz+count*40>len(data):
-        raise ValueError("Truncated section table")
-    ep,base=u32(opt+16),u32(opt+28)
+    if not 1024<=len(data)<=MAX_FILE:
+        raise ValueError("Executable size changed during review")
+    pe=PE32(data)
+    ep,base=pe.entry,pe.base
     entry_section=None
+    executable=False
     suspicious=[]
-    for i in range(count):
-        o=opt+optsz+i*40
-        name=data[o:o+8].split(b"\0",1)[0].decode("ascii","replace")
-        vs,va,rs,rp=struct.unpack_from("<4I",data,o+8)
-        if rs and (rp>len(data) or rs>len(data)-rp):
-            raise ValueError("Invalid section file bounds")
-        if va<=ep<va+max(vs,rs):
+    for name,va,extent,rp,rs,flags in pe.sections:
+        if va<=ep<va+extent:
             entry_section=name
+            executable=bool(flags&0x20000000) and ep-va<rs
         if name.casefold().startswith((".bind",".vmp",".themida","upx",".upx",".packed")):
             suspicious.append(name)
     reasons=[]
     if entry_section!=".text": reasons.append("entry_not_in_normal_text")
+    if not executable: reasons.append("entry_not_in_file_backed_executable_section")
     if suspicious: reasons.append("known_protection_or_packer_section")
     if base!=0x400000: reasons.append("unsupported_image_base")
-    return {"schema":1,"sha256":hashlib.sha256(data).hexdigest(),
+    metadata_errors=[]
+    try: version=pe.version()
+    except (ValueError,struct.error) as e:
+        version=None
+        metadata_errors.append("version: "+str(e))
+        reasons.append("malformed_version_metadata")
+    try: dlls=pe.imports()
+    except (ValueError,struct.error,UnicodeError) as e:
+        dlls=[]
+        metadata_errors.append("imports: "+str(e))
+        reasons.append("malformed_import_metadata")
+    # Four numeric components are only a coarse version-family check.
+    # This cannot prove the fifth textual build component or exact identity.
+    version_match=bool(version and version["file"]==EXPECTED_FIXED_VERSION)
+    if version is None:
+        reasons.append("file_version_unverified")
+    elif not version_match:
+        reasons.append("unexpected_file_version")
+    auth_imports=[dll for dll in dlls if dll.startswith(("steam_api","steamclient"))]
+    if auth_imports:
+        reasons.append("ordinary_steam_authentication_not_validated_on_ios")
+    return {"schema":2,"sha256":hashlib.sha256(data).hexdigest(),
             "bytes":len(data),"format":"PE32-x86","entry_section":entry_section,
-            "known_protection_indicators":suspicious,"blockers":reasons,
+            "known_protection_indicators":suspicious,
+            "expected_macbeth_version":EXPECTED_VERSION,
+            "fixed_file_version":version["file"] if version else None,
+            "fixed_product_version":version["product"] if version else None,
+            "version_family_matches":version_match,
+            "static_import_dlls":dlls,
+            "steam_imports_detected":bool(auth_imports),
+            "metadata_errors":metadata_errors,"blockers":reasons,
             "analysis_candidate":not reasons,"exact_build_verified":False,
             "authentication_verified":False,"generation_approved":False,
             "game_build_ready":False}

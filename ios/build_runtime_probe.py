@@ -37,7 +37,8 @@ def main():
             if p==H/"d3d9_metal.m":
                 flags+=["-DFNV_PROBE","-DFNV_IOS_RUNTIME_PROBE"]
             flags+=(["-fobjc-arc","-Wno-deprecated-declarations"] if p.suffix==".m" else ["-std=gnu11"])
-            print("Compile",p.relative_to(ROOT),flush=True)
+            label=p.relative_to(ROOT) if p.is_relative_to(ROOT) else pathlib.Path("generated")/p.name
+            print("Compile",label,flush=True)
             subprocess.run(base+flags+["-c",str(p),"-o",str(obj)],check=True)
             objects.append(str(obj))
         frameworks=("UIKit","Foundation","Metal","MetalFX","QuartzCore","CoreGraphics",
