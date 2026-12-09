@@ -5,6 +5,10 @@
 #include "FNVNativeMedia.h"
 #include "FNVDisplay.h"
 #include "FNVLSFG.h"
+#include "FNVPad.h"
+#include <stdlib.h>
+#include <sys/stat.h>
+extern void host_path(const char *,char *,size_t);
 #include <stdio.h>
 #include <unistd.h>
 #include <math.h>
@@ -93,6 +97,26 @@ int fnv_ios_runtime_probe(void) {
             fabsf(right[i]-expected)>0.001f) return 7;
     }
 
+    // Check the real Win32 path adapter against the configured private roots.
+    // A unique synthetic marker never overwrites a real save.
+    const char *root=getenv("SKYRIM_ROOT"),*saves=getenv("FNV_SAVES_DIR");
+    if(!root||!saves)return 13;
+    char data[1024],save[1024],expected[1024],leaf[100],win[256];
+    host_path("C:\\Skyrim\\Data",data,sizeof data);
+    if(snprintf(expected,sizeof expected,"%s/Data",root)>=(int)sizeof expected||strcasecmp(data,expected))return 13;
+    snprintf(leaf,sizeof leaf,".runtime-probe-%ld-%u.tmp",(long)getpid(),seed);
+    snprintf(win,sizeof win,"UserDocuments\\My Games\\Skyrim\\Saves\\%s",leaf);
+    host_path(win,save,sizeof save);
+    if(snprintf(expected,sizeof expected,"%s/%s",saves,leaf)>=(int)sizeof expected||strcmp(save,expected))return 13;
+    FILE *marker=fopen(save,"wx");
+    if(!marker)return 13;
+    int wrote=fwrite("probe",1,5,marker)==5;
+    if(fclose(marker)!=0)wrote=0;
+    marker=wrote?fopen(save,"rb"):NULL;
+    char check[5]={0};
+    int readOK=marker&&fread(check,1,5,marker)==5&&!memcmp(check,"probe",5);
+    if(marker)fclose(marker);
+    if(unlink(save)!=0||!readOK)return 13;
     fnv_graphics_configure(FNV_UPSCALER_BILINEAR,0);
     fnv_display_configure(960,540);
     fnv_lsfg_set_mode(0);
@@ -103,10 +127,18 @@ int fnv_ios_runtime_probe(void) {
     if (!call(&c,method(d3d,16),(uint32_t[]){d3d,0,1,0,0,pp,out},7,&v)||
         v||!G32(out)) return 9;
     uint32_t dev=G32(out);
-    for (unsigned i=0;i<60;i++) {
-        uint32_t color=0xff000000u|((30+i*3)<<16)|(80u<<8)|140u;
+    uint32_t xinput=import_address("xinput1_3.dll","XInputGetState"),pad=gmalloc(16);
+    for (unsigned i=0;i<360;i++) {
+        if(!call(&c,xinput,(uint32_t[]){0,pad},2,&v))return 14;
+        FNVPadState state={0};
+        if(v==0)memcpy(&state,MEM+pad,sizeof state);
+        else if(v!=1167)return 14;
+        unsigned red=64+(unsigned)((state.lx+32767)/1024);
+        unsigned green=64+(unsigned)((state.ry+32767)/1024);
+        unsigned blue=state.buttons?220:120;
+        uint32_t color=0xff000000u|(red<<16)|(green<<8)|blue;
         if (!call(&c,method(dev,43),(uint32_t[]){dev,0,0,1,color,0x3f800000,0},7,&v)||v) return 10;
         if (!call(&c,method(dev,17),(uint32_t[]){dev,0,0,0,0},5,&v)||v) return 11;
     }
-    return fnv_ios_probe_completed_frames()==60 ? 0 : 12;
+    return fnv_ios_probe_completed_frames()==360 ? 0 : 12;
 }

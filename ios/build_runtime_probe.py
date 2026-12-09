@@ -19,7 +19,7 @@ SOURCES=[RT/"rt_dispatch.c",*(p for p in sorted(H.glob("*.c")) if p.name not in 
          *(M/p for p in ("FNVDisplay.c","FNVPad.c","FNVNativeMedia.m",
               "FNVNativeVideo.m","FNVXAudioMixer.c","FNVAudioMixer.c",
               "FNVAppleFG.m","FNVLSFG.m")),
-         I/"FNVIOSSurface.m",I/"RuntimeProbe.c",I/"RuntimeProbeApp.m"]
+         I/"FNVIOSSurface.m",I/"GameplayEnvironment.m",I/"RuntimeProbe.c",I/"RuntimeProbeApp.m"]
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

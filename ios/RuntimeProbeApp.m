@@ -1,11 +1,20 @@
 // Standalone physical-device surface smoke test, not a game or renderer test.
 #import "FNVIOSSurface.h"
+#import "GameplayEnvironment.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 extern int fnv_ios_runtime_probe(void);
 
-@interface SurfaceProbeController : UIViewController
+@interface SurfaceProbeController : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic,strong) UILabel *status;
 @property(nonatomic,strong) FNVIOSMetalView *metalView;
 @property(nonatomic,assign) BOOL started;
+@property(nonatomic,strong) FNVGameplayEnvironment *environment;
+@property(nonatomic,strong) FNVInputOverlay *controls;
+@property(nonatomic,strong) UILabel *dataLabel;
+@property(nonatomic,strong) UIButton *importButton;
+@property(nonatomic,strong) UIButton *testButton;
+@property(nonatomic,assign) BOOL importing;
+@property(nonatomic,assign) BOOL environmentReady;
 @end
 @implementation SurfaceProbeController
 - (void)viewDidLoad {
@@ -32,18 +41,72 @@ extern int fnv_ios_runtime_probe(void);
         [self.status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor]
     ]];
     fnv_ios_attach_surface(self.metalView);
+    self.status.text=@"Skyrim Native 0.4.0\nRuntime test only — original game not yet launchable";
+    self.environment=[FNVGameplayEnvironment new];
+    NSError *error=nil;
+    self.environmentReady=[self.environment prepare:&error];
+    self.dataLabel=[UILabel new];self.dataLabel.textColor=UIColor.whiteColor;
+    self.dataLabel.font=[UIFont systemFontOfSize:13];self.dataLabel.numberOfLines=0;
+    self.dataLabel.textAlignment=NSTextAlignmentCenter;
+    self.dataLabel.text=self.environmentReady?[self.environment dataStatus]:error.localizedDescription;
+    self.importButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [self.importButton setTitle:@"Import Data folder" forState:UIControlStateNormal];
+    [self.importButton addTarget:self action:@selector(selectData) forControlEvents:UIControlEventTouchUpInside];
+    self.testButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [self.testButton setTitle:@"Run engine + controls test" forState:UIControlStateNormal];
+    [self.testButton addTarget:self action:@selector(runProbe) forControlEvents:UIControlEventTouchUpInside];
+    self.importButton.enabled=self.environmentReady;
+    self.testButton.enabled=self.environmentReady;
+    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[self.dataLabel,self.importButton,self.testButton]];
+    stack.axis=UILayoutConstraintAxisVertical;stack.spacing=4;stack.alignment=UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [stack.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor multiplier:0.85]
+    ]];
+    self.controls=[FNVInputOverlay new];self.controls.translatesAutoresizingMaskIntoConstraints=NO;
+    self.controls.hidden=YES;[self.view addSubview:self.controls];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.controls.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.controls.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [self.controls.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+        [self.controls.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor]
+    ]];
 }
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    if (self.started) return;
+- (void)selectData {
+    if(self.importing||self.started||!self.environmentReady)return;
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate=self;picker.allowsMultipleSelection=NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *folder=urls.firstObject;if(!folder||self.importing||self.started)return;
+    self.importing=YES;self.importButton.enabled=NO;self.testButton.enabled=NO;
+    self.dataLabel.text=@"Copying Data into the app's local storage…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        NSError *error=nil;BOOL ok=[self.environment importDataFolder:folder error:&error];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.importing=NO;self.importButton.enabled=YES;self.testButton.enabled=YES;
+            self.dataLabel.text=ok?[self.environment dataStatus]:(error.localizedDescription?:@"Import failed.");
+        });
+    });
+}
+- (void)runProbe {
+    if (self.started||self.importing||!self.environmentReady) return;
     self.started = YES;
+    self.importButton.hidden=YES;self.testButton.hidden=YES;
+    self.controls.hidden=NO;[self.controls setInputActive:YES];
+    self.status.text=@"Synthetic engine test — move either stick or use a gamepad";
+
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             fnv_wait_active();
             int result = fnv_ios_runtime_probe();
             dispatch_async(dispatch_get_main_queue(), ^{
+                [self.controls setInputActive:NO];self.controls.hidden=YES;
                 self.status.text = result == 0
-                    ? @"PASS: recompiled fixture, Win32, heap, PCM and 60 D3D9/Metal frames\nSynthetic engine probe — not Skyrim"
+                    ? @"PASS: recompiled fixture, Win32, heap, PCM, paths and 360 D3D9/Metal frames\nSynthetic engine probe — not Skyrim"
                     : [NSString stringWithFormat:@"FAIL: engine probe stage %d", result];
             });
         }
@@ -61,8 +124,15 @@ extern int fnv_ios_runtime_probe(void);
     [self.window makeKeyAndVisible];
     return YES;
 }
-- (void)applicationDidBecomeActive:(UIApplication *)application { fnv_ios_set_active(YES); }
-- (void)applicationWillResignActive:(UIApplication *)application { fnv_ios_set_active(NO); }
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    fnv_ios_set_active(YES);
+    SurfaceProbeController *c=(SurfaceProbeController *)self.window.rootViewController;
+    if(!c.controls.hidden)[c.controls setInputActive:YES];
+}
+- (void)applicationWillResignActive:(UIApplication *)application {
+    SurfaceProbeController *c=(SurfaceProbeController *)self.window.rootViewController;
+    [c.controls setInputActive:NO];fnv_ios_set_active(NO);
+}
 @end
 
 int main(int argc, char **argv) {
