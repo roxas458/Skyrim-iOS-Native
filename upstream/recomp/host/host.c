@@ -173,7 +173,7 @@ uint32_t fnv_ios_map_boot_fixture(void) {
     if(!MEM || host_import_count!=0) return 0;
     uint32_t entry=map_pe_bytes(fnv_boot_fixture_bytes);
     if(entry!=0x401000u||host_image_base!=0x400000u||
-       G32(0x401100u)!=0x534b5952u) return 0;
+       G32(0x401300u)!=0x534b5952u) return 0;
     bind_imports(host_image_base);
     if(host_import_count!=1||G32(0x402050u)!=IMPORT_THUNK_BASE||
        !host_imports[0].fn||strcmp(host_imports[0].name,"GetCurrentProcessId"))return 0;

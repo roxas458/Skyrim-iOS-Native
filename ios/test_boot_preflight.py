@@ -10,7 +10,9 @@ from pe_metadata import PE32
 b=image()
 p=PE32(b)
 assert p.imports()==["kernel32.dll"]
-assert struct.unpack_from("<I",b,p.mapped(0x1100,4))[0]==0x534b5952
+assert b[p.mapped(0x1100,15):p.mapped(0x1100,15)+15]==bytes.fromhex("8b4424048b4c240833018901c20800")
+assert b[p.mapped(0x1200,12):p.mapped(0x1200,12)+12]==bytes.fromhex("8b4424040faf442408c20800")
+assert struct.unpack_from("<I",b,p.mapped(0x1300,4))[0]==0x534b5952
 assert struct.unpack_from("<I",b,p.mapped(0x2050,4))[0]==0x2080
 with tempfile.TemporaryDirectory() as work:
     data=pathlib.Path(work)/"Data"

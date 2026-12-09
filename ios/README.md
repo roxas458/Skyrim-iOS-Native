@@ -78,3 +78,10 @@ CI emits three independent P-code functions for addition, memory XOR and multipl
 ## Temporary Intel CI fallback
 
 Push builds use macos-15-intel while ARM64 runner capacity is limited. Manual dispatch offers macos-15 for native ARM64 execution. Intel runs execute regression binaries on x86_64 and separately cross-link ARM64 test binaries without executing them. The iPhone SDK target, final IPA ARM64 and iOS platform verification remain unchanged. Architecture evidence is recorded in architecture.log. This is not device or ARM64 behavioral verification when the host is Intel.
+
+
+# 0.7.1 — Native Game Linking preparation
+
+The 0.7.0 Intel build 48306704755 completed successfully. The three-entry independent synthetic translation suite is now linked into the actual iPhone Runtime probe, instead of only the standalone test. The synthetic PE image contains corresponding authored x86 instruction sequences at the three entry addresses. The actual MacBeth dispatcher (rt_dispatch.c) is used by the macOS host regression suite as well. iOS device probe checks dispatch inventory, guest-stack restoration, memory XOR and multiplication through host_run_guest, including adjacent memory sentinels. New diagnostic result codes: 20 missing or unexpected entry; 21 memory operation; 22 multiplication. The link gate checks all three generated symbols and dispatch inventory symbols in the iPhone Mach-O.
+
+The Intel runner remains the default; ARM64 test binaries are cross-linked, not executed on Intel. The IPA still contains independent synthetic code only. Original game linking requires approved original engine translation, verified exact build, supported authentication and the remaining native dependencies. No authentication bypass or public game assets have been added. Device execution is not established by CI.

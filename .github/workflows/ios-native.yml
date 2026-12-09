@@ -1,4 +1,4 @@
-name: iOS Native Engine 0.7.0
+name: iOS Native Engine 0.7.1
 on:
   workflow_dispatch:
     inputs:
@@ -62,10 +62,10 @@ jobs:
           python3 ios/recompile_suite.py --out "$RUNNER_TEMP/translation-suite" 2>&1 | tee ios-logs/translation-suite.log
           GEN="$RUNNER_TEMP/translation-suite/generated"
           xcrun clang -arch "$HOST_ARCH" -std=gnu11 -O2 -I upstream/recomp \
-            ios/recompile_suite_test.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test"
+            -DFNV_GAME_SKYRIM ios/recompile_suite_test.c upstream/recomp/rt_dispatch.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test"
           xcrun lipo "$RUNNER_TEMP/translation-test" -verify_arch "$HOST_ARCH"
           if [ "$HOST_ARCH" != arm64 ]; then
-            xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp ios/recompile_suite_test.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test-arm64"
+            xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp -DFNV_GAME_SKYRIM ios/recompile_suite_test.c upstream/recomp/rt_dispatch.c "$GEN"/*.c -o "$RUNNER_TEMP/translation-test-arm64"
             xcrun lipo "$RUNNER_TEMP/translation-test-arm64" -verify_arch arm64
             echo "ARM64 translation-test: cross-linked only (not executed)" | tee -a ios-logs/architecture.log
           fi
@@ -95,7 +95,7 @@ jobs:
           xcrun vtool -show-build "$APP/SkyrimNativeRuntimeProbe" | tee ios-logs/runtime-platform.log
           grep -Eq 'platform[[:space:]]+IOS$' ios-logs/runtime-platform.log
           xcrun nm -gU "$APP/SkyrimNativeRuntimeProbe" > ios-logs/runtime-symbols.log
-          for sym in host_run_guest rt_call host_find_shim d3d_backend_present fnv_audio_mix fnv_ios_runtime_probe fnv_ios_map_boot_fixture fnv_ios_boot_finish; do
+          for sym in host_run_guest rt_call host_find_shim d3d_backend_present fnv_audio_mix fnv_ios_runtime_probe fnv_ios_map_boot_fixture fnv_ios_boot_finish rt_has_fn rt_fn_count g_401000 g_401100 g_401200; do
             grep -q "_$sym"'$' ios-logs/runtime-symbols.log
           done
           (cd "$RUNNER_TEMP/RuntimePayload"; zip -qr "$GITHUB_WORKSPACE/SkyrimNative-RuntimeProbe.ipa" Payload)

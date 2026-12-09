@@ -43,7 +43,7 @@ extern int fnv_ios_runtime_probe(void);
         [self.status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor]
     ]];
     fnv_ios_attach_surface(self.metalView);
-    self.status.text=@"Skyrim Native 0.7.0\nRuntime test only — original game not yet launchable";
+    self.status.text=@"Skyrim Native 0.7.1\nRuntime test only — original game not yet launchable";
     self.environment=[FNVGameplayEnvironment new];
     NSError *error=nil;
     self.environmentReady=[self.environment prepare:&error];
@@ -110,7 +110,7 @@ extern int fnv_ios_runtime_probe(void);
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self.controls setInputActive:NO];self.controls.hidden=YES;
                 self.status.text = result == 0
-                    ? @"PASS: PE map, bound import, native fixture, audio, saves, Metal\nBootDiagnostics.json saved in Files\nSynthetic engine probe — not Skyrim"
+                    ? @"PASS: PE map, bound import, native dispatch, audio, saves, Metal\nBootDiagnostics.json saved in Files\nSynthetic engine probe — not Skyrim"
                     : [NSString stringWithFormat:@"FAIL: engine probe code %d — see BootDiagnostics.json in Files", result];
             });
         }

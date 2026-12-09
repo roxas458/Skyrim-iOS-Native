@@ -33,10 +33,8 @@ def make_multiply():
                 ins(base+9,3,"RET 0x8",op("LOAD",d,SPACE,ESP),op("INT_ADD",ESP,ESP,const(12)),op("RETURN",None,d))
             ]}
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--out",type=pathlib.Path,required=True)
-    out=p.parse_args().out.resolve()
+def generate(out):
+    out=out.resolve()
     out.mkdir(parents=True,exist_ok=False)
     code=out/"suite.jsonl"
     code.write_text("".join(json.dumps(f)+"\n" for f in (fixture(),make_memory(),make_multiply())),encoding="utf-8")
@@ -47,5 +45,11 @@ def main():
         raise ValueError("Synthetic suite has incomplete translation")
     (out/"inventory.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     print("PASS: three native entry points, no fallback stubs")
+    return generated
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--out",type=pathlib.Path,required=True)
+    generate(p.parse_args().out)
 if __name__=="__main__":
     main()

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Link real MacBeth host with a synthetic table and native UIKit app."""
+"""Link real MacBeth host with a multi-entry synthetic table and native UIKit app."""
 import argparse
 import pathlib
 import subprocess
 import tempfile
-from recompile_fixture import generate
+from recompile_suite import generate
 from boot_fixture import write_header
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -49,6 +49,6 @@ def main():
                     "Vision","VideoToolbox","IOSurface","Security","SystemConfiguration")
         subprocess.run(base+objects+[v for f in frameworks for v in ("-framework",f)]
                        +["-lz","-o",str(args.out)],check=True)
-    print("Linked full host sources with recompiled synthetic fixture table; no gameplay or device execution")
+    print("Linked full host sources with three recompiled synthetic entry points and real dispatch; no gameplay or device execution")
 if __name__=="__main__":
     main()

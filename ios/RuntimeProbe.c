@@ -17,6 +17,8 @@ extern void host_path(const char *,char *,size_t);
 #include <math.h>
 
 extern int host_run_guest(CPU *, uint32_t);
+extern int rt_has_fn(uint32_t);
+extern const int rt_fn_count;
 extern unsigned fnv_ios_probe_completed_frames(void);
 
 // rt_fn_addr, rt_fn_ptr and rt_fn_count are supplied by the actual
@@ -141,6 +143,21 @@ int fnv_ios_runtime_probe(void) {
         uint32_t b=seed;
         if (!invoke(&c,0x00401000u,(uint32_t[]){a,b},2,&v)||v!=a+b) return 2;
     }
+    fnv_ios_boot_stage("linked_multi_entry_dispatch");
+    if(rt_fn_count!=3||!rt_has_fn(0x401000u)||!rt_has_fn(0x401100u)||
+       !rt_has_fn(0x401200u)||rt_has_fn(0x401080u))return 20;
+    uint32_t memory=gmalloc(12);
+    if(!memory||gsize(memory)<12)return 21;
+    for(unsigned i=0;i<256;i++){
+        seed=1664525u*seed+1013904223u;uint32_t a=seed;
+        seed=1664525u*seed+1013904223u;uint32_t b=seed;
+        P32(memory,0x11223344u);P32(memory+4,b);P32(memory+8,0xaabbccddu);
+        if(!invoke(&c,0x401100u,(uint32_t[]){a,memory+4},2,&v)||
+           v!=(a^b)||G32(memory+4)!=(a^b)||
+           G32(memory)!=0x11223344u||G32(memory+8)!=0xaabbccddu)return 21;
+        if(!invoke(&c,0x401200u,(uint32_t[]){a,b},2,&v)||v!=a*b)return 22;
+    }
+    gfree(memory);
     fnv_ios_boot_stage("win32_and_heap");
     uint32_t pid=import_address("kernel32.dll","GetCurrentProcessId");
     if (!call(&c,pid,NULL,0,&v)||v!=(uint32_t)getpid()) return 3;

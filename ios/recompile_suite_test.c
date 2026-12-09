@@ -13,12 +13,11 @@ void rt_trap(CPU *c,int code,uint32_t addr){
     (void)c;fprintf(stderr,"unexpected trap %d at %#x\n",code,addr);abort();
 }
 void rt_fallback(CPU *c,uint32_t a){rt_trap(c,TRAP_NOFN,a);}
-void rt_call(CPU *c,uint32_t a){
-    for(int i=0;i<rt_fn_count;i++)if(rt_fn_addr[i]==a){rt_fn_ptr[i](c);return;}
-    rt_trap(c,TRAP_NOFN,a);
-}
+// rt_call and rt_has_fn are the production MacBeth dispatcher.
+extern int rt_has_fn(uint32_t);
 int main(void){
-    if(rt_fn_count!=3)return 1;
+    if(rt_fn_count!=3||!rt_has_fn(0x401000u)||!rt_has_fn(0x401100u)||
+       !rt_has_fn(0x401200u)||rt_has_fn(0x401080u))return 1;
     uint32_t seed=0x1234abcd;
     for(unsigned i=0;i<2048;i++){
         seed=seed*1664525u+1013904223u;uint32_t a=seed;
@@ -41,6 +40,6 @@ int main(void){
                LDV(arena+ptr+4,4)!=0xa5a5a5a5u)return 4;
         }
     }
-    puts("PASS: 6144 host-native arithmetic, memory and dispatch trials; no game code");
+    puts("PASS: 6144 host-native arithmetic and memory trials through real MacBeth dispatch; no game code");
     return 0;
 }
