@@ -105,6 +105,7 @@ NATIVE = r'''
 #import <CommonCrypto/CommonDigest.h>
 #import "FNVGuestMemory.h"
 #include "RuntimeEntryPreparation.h"
+#include "GameResourceIntegration.h"
 #include "StartupInventory.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -145,7 +146,7 @@ static NSArray<NSString *> *missingBaseResources(NSURL *gameRoot) {
 }
 
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.6",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.7",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -155,6 +156,19 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     NSArray *missing=missingBaseResources(gameRoot);
     r[@"missing_or_invalid_base_resources"]=missing;
     r[@"base_resource_headers_passed"]=@(missing.count==0);
+    NSMutableDictionary *resourceStates=[NSMutableDictionary new];
+    unsigned routed=0;
+    for(unsigned i=0;i<BASE_RESOURCE_COUNT;i++){
+        ResourceState state=check_runtime_resource(gameRoot.fileSystemRepresentation,i);
+        resourceStates[@(base_resources[i])]=@(resource_state_name(state));
+        if(state==RESOURCE_OK)routed++;
+    }
+    r[@"runtime_resource_states"]=resourceStates;
+    r[@"runtime_resource_count"]=@(BASE_RESOURCE_COUNT);
+    r[@"runtime_resources_readable"]=@(routed);
+    r[@"runtime_resource_routing_passed"]=@(routed==BASE_RESOURCE_COUNT&&missing.count==0);
+    r[@"entry_preparation_passed"]=@NO;
+    r[@"original_entry_called"]=@NO;
     NSURL *exe=[gameRoot URLByAppendingPathComponent:@"TESV.exe"];
     struct stat st;
     if(lstat(exe.fileSystemRepresentation,&st)||!S_ISREG(st.st_mode)||st.st_size!=STARTUP_FILE_SIZE) {
@@ -192,6 +206,9 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     if(STARTUP_TLS_INDEX)P32(STARTUP_TLS_INDEX,0);
     // Prepare the real host thread and validate the resulting TEB/TLS state.
     // No guest function, including TLS callbacks or entry point, is invoked.
+    char exeName[]="TESV.exe";
+    char *args[]={exeName,NULL};
+    host_init_args(1,args);
     static CPU cpu;
     host_thread_init(&cpu,1u<<20);
     uint32_t teb=REG(&cpu,272);
@@ -240,6 +257,9 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     r[@"runtime_import_tests_successful"]=@(runtime.passed);
     r[@"runtime_import_tests_failed"]=@(runtime.failed);
     r[@"runtime_import_tests_passed"]=@(runtime.tested>0&&runtime.tested==runtime.passed&&!runtime.failed);
+    r[@"entry_preparation_passed"]=@(runtime.entry_present&&runtime.stack_prepared&&
+        runtime.tested>0&&runtime.tested==runtime.passed&&!runtime.failed&&binding.verified&&
+        [r[@"runtime_resource_routing_passed"] boolValue]&&tlsOK);
     r[@"error"]=@"Original entry not called: supported authentication and full runtime compatibility required.";
     // Do not invoke original entry or TLS callbacks; no authentication bypass.
     return r;
@@ -250,12 +270,12 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.6')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.7')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
     UIButton *prepare=[UIButton buttonWithType:UIButtonTypeSystem];
-    [prepare setTitle:@"Validate runtime (diagnostics)" forState:UIControlStateNormal];
+    [prepare setTitle:@"Validate entry and resources" forState:UIControlStateNormal];
     prepare.translatesAutoresizingMaskIntoConstraints=NO;
     [prepare addTarget:self action:@selector(prepareEngine:) forControlEvents:UIControlEventTouchUpInside];
     prepare.enabled=paths&&dispatchOK;
@@ -275,18 +295,19 @@ def adapt_app(app):
         NSDictionary *result=prepareOriginalImage(self.environment.gameRoot);
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
-        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"RuntimeCompatibilityDiagnostics.json"] options:NSDataWritingAtomic error:nil];
+        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"EntryResourceDiagnostics.json"] options:NSDataWritingAtomic error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData headers: %@\n%@\n%@",
+            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData VFS: %@ / %@\nEntry preparation: %@\n%@\n%@",
                 [result[@"image_mapped"] boolValue]?@"YES":@"NO",
                 [result[@"thread_prepared"] boolValue]?@"YES":@"NO",
                 [result[@"tls_template_verified"] boolValue]?@"YES":@"NO",
                 [result[@"nonsteam_iat_bound"] boolValue]?@"YES":@"NO",result[@"nonsteam_iat_bound_count"]?:@0,
                 result[@"runtime_import_tests_successful"]?:@0,result[@"runtime_import_tests"]?:@0,
                 [result[@"entry_stack_prepared"] boolValue]?@"YES":@"NO",
-                [result[@"base_resource_headers_passed"] boolValue]?@"YES":@"MISSING / INVALID",
+                result[@"runtime_resources_readable"]?:@0,result[@"runtime_resource_count"]?:@0,
+                [result[@"entry_preparation_passed"] boolValue]?@"YES":@"INCOMPLETE",
                 result[@"error"]?:@"Game launch blocked",
-                saved?@"RuntimeCompatibilityDiagnostics.json saved":@"Diagnostic write failed"];
+                saved?@"EntryResourceDiagnostics.json saved":@"Diagnostic write failed"];
             if(!MEM)button.enabled=YES;
         });
     });
