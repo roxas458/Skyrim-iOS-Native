@@ -129,3 +129,32 @@ The compiler uses -O0 for the first compatibility pass. The final object
 is a relocatable ARM64 Linux ELF object; it is not an iOS Mach-O,
 not an executable, and does not resolve host API imports or implement
 authentication. Original code is never supplied to public CI.
+
+## 0.7.3 — Native iOS engine compilation preparation
+
+The private compiler requires macOS with an authorized Xcode installation
+and the iPhoneOS SDK. It compiles generated C directly for
+arm64-apple-ios18.0, validates each thin Mach-O object's CPU type, file type,
+iOS device platform and minimum OS, caches successful objects and packages
+them in a static archive. It does not reuse the ARM64 Linux ELF object.
+Use a private authorized machine and keep original/derived files outside
+the repository and public CI. The default -O1 avoids the size overhead of
+the Linux -O0 diagnostic pass. No fast-math is enabled.
+
+Example for a private Mac (replace local paths with your own):
+
+```sh
+python3 ios/compile_arm64_ios.py \
+  --generated /path/to/generated_simd \
+  --exe /path/to/TESV.exe --authorized-inputs \
+  --out "$HOME/skyrim-ios-engine" --jobs 2
+```
+
+The output is libskyrim-engine-ios.a and a private compile-report.json.
+The archive is not an executable or IPA and does not establish runtime
+compatibility or authentication. CI uses only independently authored
+fixtures, verifies archive membership and cache reuse, then links the
+fixture archive into the existing synthetic RuntimeProbe. Do not supply
+original game code to the public workflow or the probe. Without access to
+an authorized private Mac, the original-engine iOS compilation is blocked;
+a successful CI run validates only the synthetic build pipeline.

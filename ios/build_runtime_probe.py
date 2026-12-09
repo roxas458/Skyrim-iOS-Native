@@ -25,6 +25,7 @@ SOURCES=[RT/"rt_dispatch.c",*(p for p in sorted(H.glob("*.c")) if p.name not in 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out",required=True,type=pathlib.Path)
+    parser.add_argument("--fixture-archive",type=pathlib.Path,help="CI archive of independent synthetic suite only; never original game code")
     args=parser.parse_args()
     args.out.parent.mkdir(parents=True,exist_ok=True)
     sdk=subprocess.check_output(["xcrun","--sdk","iphoneos","--show-sdk-path"],text=True).strip()
@@ -33,7 +34,7 @@ def main():
         objects=[]
         generated=generate(pathlib.Path(work)/"fixture")
         write_header(pathlib.Path(work)/"BootFixture.h")
-        for i,p in enumerate(SOURCES+sorted(generated.glob("*.c"))):
+        for i,p in enumerate(SOURCES+([] if args.fixture_archive else sorted(generated.glob("*.c")))):
             obj=pathlib.Path(work)/f"{i}.o"
             flags=["-O1","-DFNV_GAME_SKYRIM","-DFNV_STRICT_AUDIO_CLOCK","-DFNV_IOS_BOOT_PROBE","-I",work,"-I",str(RT),"-I",str(H),"-I",str(M),"-I",str(I)]
             if p==H/"d3d9_metal.m":
@@ -43,6 +44,8 @@ def main():
             print("Compile",label,flush=True)
             subprocess.run(base+flags+["-c",str(p),"-o",str(obj)],check=True)
             objects.append(str(obj))
+        if args.fixture_archive:
+            objects.append(str(args.fixture_archive.resolve()))
         frameworks=("UIKit","Foundation","Metal","MetalFX","QuartzCore","CoreGraphics",
                     "AVFoundation","AudioToolbox","CoreAudio","CoreVideo","CoreMedia",
                     "ImageIO","UniformTypeIdentifiers","GameController","CoreHaptics",

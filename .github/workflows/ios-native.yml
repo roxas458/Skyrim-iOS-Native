@@ -91,12 +91,21 @@ jobs:
             echo "ARM64 xaudio-test: cross-linked only (not executed)" | tee -a ios-logs/architecture.log
           fi
           "$RUNNER_TEMP/xaudio-test" | tee ios-logs/xaudio-mixer-test.log
+      - name: Compile and archive independent fixture for iPhoneOS
+        run: |
+          set -euo pipefail
+          python3 ios/test_compile_arm64_ios.py
+          GEN="$RUNNER_TEMP/translation-suite/generated"
+          python3 ios/compile_arm64_ios.py --generated "$GEN" --entry 0x401000 --out "$RUNNER_TEMP/ios-engine-fixture" 2>&1 | tee ios-logs/ios-engine-compile.log
+          python3 ios/compile_arm64_ios.py --generated "$GEN" --entry 0x401000 --out "$RUNNER_TEMP/ios-engine-fixture"
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["compile_complete"] and r["archive_verified"] and r["compiled_objects"]==r["cached_objects"]==r["archive_members"] and r["native_dispatch_entries"]==3 and not r["game_build_ready"]' "$RUNNER_TEMP/ios-engine-fixture/compile-report.json"
+          cp "$RUNNER_TEMP/ios-engine-fixture/compile-report.json" ios-logs/ios-engine-compile-report.json
       - name: Link native MacBeth Runtime probe (not a game)
         run: |
           set -euo pipefail
           APP="$RUNNER_TEMP/RuntimePayload/Payload/SkyrimNativeRuntimeProbe.app"
           mkdir -p "$APP"
-          python3 ios/build_runtime_probe.py --out "$APP/SkyrimNativeRuntimeProbe" 2>&1 | tee ios-logs/runtime-link.log
+          python3 ios/build_runtime_probe.py --out "$APP/SkyrimNativeRuntimeProbe" --fixture-archive "$RUNNER_TEMP/ios-engine-fixture/libskyrim-engine-ios.a" 2>&1 | tee ios-logs/runtime-link.log
           cp ios/RuntimeProbe-Info.plist "$APP/Info.plist"
           plutil -lint "$APP/Info.plist"
           xcrun lipo "$APP/SkyrimNativeRuntimeProbe" -verify_arch arm64
