@@ -1,4 +1,4 @@
-name: iOS native engine foundation
+name: iOS Native Engine 0.3.0
 on:
   workflow_dispatch:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - ios/**
       - upstream/recomp/**
+      - tools/translate/**
       - .github/workflows/ios-native.yml
 permissions:
   contents: read
@@ -23,6 +24,17 @@ jobs:
           test "$(uname -m)" = arm64
           mkdir -p ios-logs
           python3 ios/check_engine.py --logs ios-logs
+      - name: Generate and execute MacBeth translation on native macOS ARM64
+        run: |
+          set -euo pipefail
+          python3 ios/test_recompile_engine.py
+          python3 ios/recompile_fixture.py --out "$RUNNER_TEMP/emitter-fixture" 2>&1 | tee ios-logs/recompiler.log
+          GEN="$RUNNER_TEMP/emitter-fixture/generated"
+          xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp \
+            ios/recompile_fixture_test.c "$GEN"/*.c -o "$RUNNER_TEMP/emitter-test"
+          xcrun lipo "$RUNNER_TEMP/emitter-test" -verify_arch arm64
+          "$RUNNER_TEMP/emitter-test" | tee ios-logs/recompiler-native.log
+          cp "$GEN/emit_report.json" ios-logs/recompiler-report.json
       - name: Link native MacBeth Runtime probe (not a game)
         run: |
           set -euo pipefail

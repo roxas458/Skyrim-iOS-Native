@@ -43,7 +43,7 @@ extern int fnv_ios_runtime_probe(void);
             int result = fnv_ios_runtime_probe();
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.status.text = result == 0
-                    ? @"PASS: native dispatch, Win32, heap, PCM and 60 D3D9/Metal frames\nSynthetic engine probe — not Skyrim"
+                    ? @"PASS: recompiled fixture, Win32, heap, PCM and 60 D3D9/Metal frames\nSynthetic engine probe — not Skyrim"
                     : [NSString stringWithFormat:@"FAIL: engine probe stage %d", result];
             });
         }

@@ -4,6 +4,7 @@ import argparse
 import pathlib
 import subprocess
 import tempfile
+from recompile_fixture import generate
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RT=ROOT/"upstream/recomp"
@@ -29,7 +30,8 @@ def main():
     base=["xcrun","--sdk","iphoneos","clang","-target","arm64-apple-ios18.0","-isysroot",sdk]
     with tempfile.TemporaryDirectory(prefix="native-runtime-") as work:
         objects=[]
-        for i,p in enumerate(SOURCES):
+        generated=generate(pathlib.Path(work)/"fixture")
+        for i,p in enumerate(SOURCES+sorted(generated.glob("*.c"))):
             obj=pathlib.Path(work)/f"{i}.o"
             flags=["-O1","-DFNV_GAME_SKYRIM","-I",str(RT),"-I",str(H),"-I",str(M),"-I",str(I)]
             if p==H/"d3d9_metal.m":
@@ -44,6 +46,6 @@ def main():
                     "Vision","VideoToolbox","IOSurface","Security","SystemConfiguration")
         subprocess.run(base+objects+[v for f in frameworks for v in ("-framework",f)]
                        +["-lz","-o",str(args.out)],check=True)
-    print("Linked full host sources with synthetic fixture table; no gameplay or device execution")
+    print("Linked full host sources with recompiled synthetic fixture table; no gameplay or device execution")
 if __name__=="__main__":
     main()

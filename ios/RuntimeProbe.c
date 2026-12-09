@@ -12,13 +12,8 @@
 extern int host_run_guest(CPU *, uint32_t);
 extern unsigned fnv_ios_probe_completed_frames(void);
 
-static void fixture_add(CPU *c) {
-    RET(c, ARG(c,0)+ARG(c,1), 2);
-}
-// The host's real dispatch table ABI, with one synthetic entry.
-const uint32_t rt_fn_addr[] = {0x00401000u};
-const GuestFn rt_fn_ptr[] = {fixture_add};
-const int rt_fn_count = 1;
+// rt_fn_addr, rt_fn_ptr and rt_fn_count are supplied by the actual
+// MacBeth emitter from independent synthetic P-code, never handwritten here.
 
 static int invoke(CPU *c, uint32_t address, const uint32_t *args,
                   unsigned count, uint32_t *value) {
@@ -64,6 +59,14 @@ int fnv_ios_runtime_probe(void) {
     host_thread_init(&c,1u<<20);
     uint32_t v=0;
     if (!invoke(&c,0x00401000u,(uint32_t[]){19,23},2,&v)||v!=42) return 2;
+    uint32_t seed=0x9e3779b9u;
+    for (unsigned i=0;i<256;i++) {
+        seed=1664525u*seed+1013904223u;
+        uint32_t a=seed;
+        seed=1664525u*seed+1013904223u;
+        uint32_t b=seed;
+        if (!invoke(&c,0x00401000u,(uint32_t[]){a,b},2,&v)||v!=a+b) return 2;
+    }
     uint32_t pid=import_address("kernel32.dll","GetCurrentProcessId");
     if (!call(&c,pid,NULL,0,&v)||v!=(uint32_t)getpid()) return 3;
     uint32_t set=import_address("kernel32.dll","SetLastError");
