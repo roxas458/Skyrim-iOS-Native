@@ -85,3 +85,26 @@ Push builds use macos-15-intel while ARM64 runner capacity is limited. Manual di
 The 0.7.0 Intel build 48306704755 completed successfully. The three-entry independent synthetic translation suite is now linked into the actual iPhone Runtime probe, instead of only the standalone test. The synthetic PE image contains corresponding authored x86 instruction sequences at the three entry addresses. The actual MacBeth dispatcher (rt_dispatch.c) is used by the macOS host regression suite as well. iOS device probe checks dispatch inventory, guest-stack restoration, memory XOR and multiplication through host_run_guest, including adjacent memory sentinels. New diagnostic result codes: 20 missing or unexpected entry; 21 memory operation; 22 multiplication. The link gate checks all three generated symbols and dispatch inventory symbols in the iPhone Mach-O.
 
 The Intel runner remains the default; ARM64 test binaries are cross-linked, not executed on Intel. The IPA still contains independent synthetic code only. Original game linking requires approved original engine translation, verified exact build, supported authentication and the remaining native dependencies. No authentication bypass or public game assets have been added. Device execution is not established by CI.
+
+
+## Private original translation — separate from game launch
+
+The original local Steam-authentication blocker is retained in all reports.
+Static C generation is not execution or authentication: it is now available
+only when input metadata passes, required DLL headers pass, the supplied hash
+matches, and all required local binaries are byte-identical to a separate
+original installation verified via its legitimate distributor. Packed inputs,
+mismatched references and modified executables remain rejected. The script
+does not determine the publisher authenticity of a user-supplied reference.
+
+Install Ghidra from its official distribution with its required JDK.
+Windows supports the installed support/analyzeHeadless.bat, and POSIX supports
+support/analyzeHeadless. Run `py -3 ios/recompile_engine.py generate --help`.
+Supply the actual separately verified original installation folder with
+`--reference` and an unused private output directory outside both game
+folders and the repository. Do not upload the EXE, DLLs, P-code, or C output.
+Only the aggregate translation inventory is relevant to subsequent discussion.
+
+No playable game target or authentication substitute is enabled. Any
+successful static output still has game_build_ready=false; linking and
+ordinary supported authentication are independent prerequisites.

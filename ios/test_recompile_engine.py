@@ -3,7 +3,7 @@
 import pathlib
 import struct
 import tempfile
-from recompile_engine import inspect
+from recompile_engine import inspect, validate_static_input, headless_command
 
 def fixture(name=b".text",machine=0x14c,version=(1,9,32,0),
             dll=None,bad_import=False,entry_flags=0x60000020):
@@ -61,7 +61,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not report["analysis_candidate"]
     assert "known_protection_or_packer_section" in report["blockers"]
     assert "ordinary_steam_authentication_not_validated_on_ios" in report["blockers"]
-    assert review(fixture(dll="steam_api.dll"))["steam_imports_detected"]
+    steam=review(fixture(dll="steam_api.dll"))
+    assert steam["steam_imports_detected"] and steam["static_translation_candidate"]
+    assert not steam["analysis_candidate"]
     assert "ordinary_steam_authentication_not_validated_on_ios" in review(fixture(dll="steam_api.dll"))["blockers"]
     assert "unexpected_file_version" in review(fixture(version=(1,6,1179,0)))["blockers"]
     assert "file_version_unverified" in review(fixture(version=None))["blockers"]
@@ -73,4 +75,28 @@ with tempfile.TemporaryDirectory() as tmp:
     try: review(fixture(machine=0x8664))
     except ValueError: pass
     else: raise AssertionError("x64 accepted")
+    import hashlib
+    root=pathlib.Path(tmp)
+    ref=root/"reference"
+    candidate=root/"candidate"
+    ref.mkdir();candidate.mkdir()
+    original=bytes(fixture(dll="steam_api.dll"))
+    dll=bytearray(fixture())
+    struct.pack_into("<H",dll,0x80+22,0x2102)
+    for folder in (candidate,ref):
+        (folder/"TESV.exe").write_bytes(original)
+        (folder/"steam_api.dll").write_bytes(dll)
+    expected=hashlib.sha256(original).hexdigest()
+    report=validate_static_input(candidate/"TESV.exe",ref,expected)
+    assert report["static_translation_only"] and not report["authentication_verified"]
+    assert not report["game_build_ready"] and not report["generation_approved"]
+    (ref/"TESV.exe").write_bytes(bytes(fixture(b".bind",dll="steam_api.dll")))
+    try: validate_static_input(candidate/"TESV.exe",ref,expected)
+    except ValueError: pass
+    else: raise AssertionError("Mismatching original reference accepted")
+    command=headless_command(root/"Ghidra folder"/"analyzeHeadless.bat",["path with spaces"],windows=True)
+    assert '"path with spaces"' in command and "/v:off /s /c" in command
+    try: headless_command(root/"analyzeHeadless.bat",["bad%path"],windows=True)
+    except ValueError: pass
+    else: raise AssertionError("Unsafe batch argument accepted")
 print("PASS: PE version, import inventory, protection/authentication gates, malformed data and read-only review")
