@@ -1,0 +1,66 @@
+name: Import MacBeth source and history
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-macbeth.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import pinned GPLv3 upstream without executing its code
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = roxas458/Skyrim-iOS-Native
+          PIN=24ee2004ca2d38adbfcd41894c14261376848824
+          if git log --format=%H | grep -Fx "$PIN"; then
+            echo "Upstream history already imported"
+            exit 0
+          fi
+          test "$(git rev-list --count HEAD)" = 1
+          test "$(git ls-tree -r --name-only HEAD)" = .github/workflows/import-macbeth.yml
+          git fetch --no-tags https://github.com/pedroh77/MacBeth.git refs/heads/main
+          git cat-file -e "$PIN^{commit}"
+          git merge-base --is-ancestor "$PIN" FETCH_HEAD
+          git show "$PIN:LICENSE" > "$RUNNER_TEMP/macbeth-license.txt"
+          grep -q 'GNU GENERAL PUBLIC LICENSE' "$RUNNER_TEMP/macbeth-license.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --allow-unrelated-histories --no-ff --no-commit "$PIN"
+          # Preserve upstream workflow source for review, but do not activate
+          # its desktop release/deployment workflows in this iOS project.
+          mkdir -p upstream-workflow-reference
+          for file in .github/workflows/*; do
+            test -f "$file" || continue
+            test "$file" = .github/workflows/import-macbeth.yml && continue
+            git mv "$file" upstream-workflow-reference/
+          done
+          cat > IOS-MIGRATION.md <<'EOF'
+          # Skyrim-iOS-Native
+
+          Independent iOS adaptation of [MacBeth](https://github.com/pedroh77/MacBeth)
+          by pedroh77 and its upstream contributors, imported at
+          24ee2004ca2d38adbfcd41894c14261376848824 with original Git history.
+
+          Retain the original GPLv3 license, upstream MIT notices and all
+          component-specific notices. The original README describes the macOS
+          project, not working iOS gameplay. Desktop workflows are preserved
+          under upstream-workflow-reference and disabled pending review.
+
+          This is the initial source import only. No iOS adaptation has been
+          validated, and no original game executable or assets are requested,
+          generated or added by this workflow. Future private game builds must
+          use authorized inputs and preserve applicable authentication.
+          EOF
+          git add IOS-MIGRATION.md
+          git commit -m "Import MacBeth GPLv3 source with upstream history; prepare iOS migration"
+          git merge-base --is-ancestor "$PIN" HEAD
+          git push origin HEAD:refs/heads/main
