@@ -181,3 +181,23 @@ synthetic inputs. Reports do not establish guest execution, supported
 authentication, original resource loading, or a playable game. The
 host uses probe configuration; production boot integration is separate.
 Share only aggregate reports, not raw link logs or derived artifacts.
+
+## 0.7.5 — Original game dependency audit
+
+From Windows CMD (local authorized installation):
+
+```bat
+py -3 ios/dependency_audit.py --exe C:\SkyrimImport\TESV.exe --data C:\SkyrimImport\Data
+```
+
+Reads bounded PE32 regular and delay import tables, including ordinal
+imports; compares names against the checked-in non-Steam source
+registration tables. Reports missing names, local DLL header states and
+base resource headers. A source candidate is not a verified runtime
+implementation: conditional compilation, calling conventions, stubs,
+COM interfaces and dynamically loaded imports still require testing.
+Steam imports are always classified as requiring supported authentication;
+no Steam shim is treated as evidence of authentication. No executable or
+DLL is executed or modified. The Linux symbol census now lists undefined
+native symbol names separately. The iOS build still requires a private
+authorized Apple SDK environment and actual original engine compilation.

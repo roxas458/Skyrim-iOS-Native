@@ -19,6 +19,7 @@ def main():
     result={"target":"aarch64-linux-gnu","defined_guest_symbols":sum(s.startswith("g_") for s in defs),
             "dispatch_table_present":all(s in defs for s in ("rt_fn_addr","rt_fn_ptr","rt_fn_count")),
             "undefined_native_symbol_count":len(refs),
+            "undefined_native_symbols":sorted(refs),
             "undefined_guest_symbol_count":sum(s.startswith("g_") for s in refs),
             "undefined_runtime_symbol_count":sum(s.startswith(("rt_","host_")) for s in refs),
             "ios_link_verified":False,"authentication_verified":False,"game_build_ready":False}
