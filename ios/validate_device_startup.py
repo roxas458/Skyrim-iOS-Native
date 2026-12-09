@@ -15,10 +15,14 @@ def validate(r):
         raise ValueError("Expected StartupDiagnostics.json from Startup Probe 0.8.3")
     booleans=("image_mapped","thread_prepared","tls_template_verified",
               "tls_callbacks_executed","original_game_executed",
-              "authentication_verified","game_build_ready","delay_import_present")
+              "authentication_verified","game_build_ready")
     for k in booleans:
         if type(r.get(k)) is not bool:
             raise ValueError("Missing or invalid boolean: "+k)
+    # NSNumber may serialize the native integer macro as 0/1 instead of a JSON boolean.
+    delay=r.get("delay_import_present")
+    if type(delay) not in (bool,int) or delay not in (0,1):
+        raise ValueError("Invalid delay_import_present flag")
     if any(r[k] for k in ("tls_callbacks_executed","original_game_executed","authentication_verified","game_build_ready")):
         raise ValueError("Unexpected execution/authentication claim in diagnostic build")
     if r["thread_prepared"] and not r["image_mapped"]:
@@ -67,6 +71,14 @@ class Tests(unittest.TestCase):
     def test_fake_success(self):
         self.r["authentication_verified"]=True
         with self.assertRaises(ValueError):validate(self.r)
+    def test_native_integer_delay_flag(self):
+        self.r["delay_import_present"]=0
+        self.assertTrue(validate(self.r)["preparation_checks_passed"])
+        self.r["delay_import_present"]=1
+        self.assertFalse(validate(self.r)["preparation_checks_passed"])
+        for invalid in (2,-1,"0",None,0.0):
+            self.r["delay_import_present"]=invalid
+            with self.assertRaises(ValueError):validate(self.r)
     def test_invalid_type(self):
         self.r["image_mapped"]=1
         with self.assertRaises(ValueError):validate(self.r)
