@@ -158,3 +158,26 @@ fixture archive into the existing synthetic RuntimeProbe. Do not supply
 original game code to the public workflow or the probe. Without access to
 an authorized private Mac, the original-engine iOS compilation is blocked;
 a successful CI run validates only the synthetic build pipeline.
+
+## 0.7.4 — Native engine linking diagnostic
+
+On the existing Windows/WSL setup, run a read-only aggregate symbol check:
+
+```bat
+wsl python3 /mnt/c/Skyrim-iOS-Native/ios/inspect_arm64_linux.py --object /home/whaeyliang/skyrim-native-arm64-linux/engine-arm64-linux.o
+```
+
+The Linux object still cannot be linked into an iOS app. On an authorized
+private Mac, re-run the 0.7.3 compiler to generate its new archive/source
+hash evidence (cached objects can be reused), then run
+ios/link_engine_ios.py with --generated, --exe, --authorized-inputs,
+--archive, --compile-report and a separate --out directory. The script
+checks the compile evidence, force-loads every engine member into a
+temporary ARM64 iOS diagnostic dylib with the existing platform host,
+requires strict framework resolution and validates every generated guest
+symbol plus the original PE entry symbol. The dylib is never executed,
+signed, packaged, or retained. Public CI runs this only with independent
+synthetic inputs. Reports do not establish guest execution, supported
+authentication, original resource loading, or a playable game. The
+host uses probe configuration; production boot integration is separate.
+Share only aggregate reports, not raw link logs or derived artifacts.

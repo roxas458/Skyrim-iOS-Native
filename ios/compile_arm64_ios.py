@@ -173,7 +173,9 @@ def main():
             raise ValueError("Static archive membership mismatch")
         tmp.replace(archive)
         report.update(archive_verified=True,archive_members=len(members),
-                      archive_bytes=archive.stat().st_size,compile_complete=True)
+                      archive_bytes=archive.stat().st_size,archive_sha256=sha(archive),
+                      source_inventory_sha256=hashlib.sha256(json.dumps(inv["source_hashes"],sort_keys=True).encode()).hexdigest(),
+                      entry_address=entry,compile_complete=True)
         print("PASS: iPhoneOS ARM64 static engine archive (not an IPA or executable)",flush=True)
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         report["error"]=str(e)

@@ -1,4 +1,4 @@
-name: iOS Native Engine 0.7.1
+name: iOS Native Engine 0.7.4
 on:
   workflow_dispatch:
     inputs:
@@ -100,6 +100,12 @@ jobs:
           python3 ios/compile_arm64_ios.py --generated "$GEN" --entry 0x401000 --out "$RUNNER_TEMP/ios-engine-fixture"
           python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["compile_complete"] and r["archive_verified"] and r["compiled_objects"]==r["cached_objects"]==r["archive_members"] and r["native_dispatch_entries"]==3 and not r["game_build_ready"]' "$RUNNER_TEMP/ios-engine-fixture/compile-report.json"
           cp "$RUNNER_TEMP/ios-engine-fixture/compile-report.json" ios-logs/ios-engine-compile-report.json
+      - name: Strict engine archive link and symbol coverage
+        run: |
+          set -euo pipefail
+          python3 ios/test_link_engine_ios.py
+          python3 ios/link_engine_ios.py --generated "$RUNNER_TEMP/translation-suite/generated" --entry 0x401000 --archive "$RUNNER_TEMP/ios-engine-fixture/libskyrim-engine-ios.a" --compile-report "$RUNNER_TEMP/ios-engine-fixture/compile-report.json" --out "$RUNNER_TEMP/ios-link-diagnostic"
+          cp "$RUNNER_TEMP/ios-link-diagnostic/link-report.json" ios-logs/ios-link-report.json
       - name: Link native MacBeth Runtime probe (not a game)
         run: |
           set -euo pipefail
