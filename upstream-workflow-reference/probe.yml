@@ -1,0 +1,26 @@
+name: Build iPhone shim probe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash tests/run.sh
+      - run: python3 tools/build.py probe
+      - run: python3 tools/verify_ipa.py build/FNVShimProbe.ipa --target probe --receipt build/probe-validation.json
+      - name: Check device platform and UIKit linkage
+        run: |
+          set -eu
+          unzip -q build/FNVShimProbe.ipa -d "$RUNNER_TEMP/inspect"
+          bin="$RUNNER_TEMP/inspect/Payload/FNVShimProbe.app/FNVShimProbe"
+          xcrun vtool -show-build "$bin" | grep -E 'platform IOS$'
+          xcrun otool -L "$bin" | grep 'UIKit.framework'
+          if xcrun otool -L "$bin" | grep -q 'AppKit.framework'; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FNVShimProbe-iPhone
+          path: build/FNVShimProbe.ipa
+          retention-days: 1

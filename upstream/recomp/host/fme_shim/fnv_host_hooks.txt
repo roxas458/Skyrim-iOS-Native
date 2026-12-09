@@ -1,0 +1,3 @@
+# MacBeth host hooks into the translated game, added to the translation with emit.py --hooks.
+# FME's frame tick: once per frame, from Main::OnIdle_PollControls (0x86f390, entry).
+86f390 void fme_frame(CPU *); fme_frame(c);

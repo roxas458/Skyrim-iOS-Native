@@ -1,0 +1,116 @@
+name: Build Native ReShade Compiler (macOS arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag for libmacbeth_reshade-macos-arm64.dylib'
+        required: false
+        default: 'reshade-v1'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/reshade/**'
+      - 'macos/FNVReShadeBridge.h'
+      - '.github/workflows/build-reshade.yml'
+
+permissions:
+  contents: write
+
+env:
+  RESHADE_CACHE_DIR: ${{ github.workspace }}/.reshade-cache
+  DYLIB_NAME: libmacbeth_reshade.dylib
+  RELEASE_ASSET_NAME: libmacbeth_reshade-macos-arm64.dylib
+  DEFAULT_RELEASE_TAG: reshade-v1
+
+jobs:
+  build-native-reshade:
+    runs-on: macos-15
+    steps:
+      - name: Checkout port repository
+        uses: actions/checkout@v7
+
+      - name: Install cmake if needed
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          cmake --version
+
+      - name: Cache pinned ReShade / SPIRV-Cross sources and build tree
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ github.workspace }}/.reshade-cache/src
+            ${{ github.workspace }}/.reshade-cache/build
+          key: reshade-${{ runner.os }}-${{ hashFiles('tools/reshade/build_reshade.sh', 'tools/reshade/CMakeLists.txt', 'tools/reshade/bridge.cpp', 'tools/reshade/overlay.mm', 'macos/FNVReShadeBridge.h') }}
+          restore-keys: |
+            reshade-${{ runner.os }}-
+
+      # tools/reshade/build_reshade.sh only accepts --clean/--help, so the output
+      # directory is selected through OUT_DIR instead of a --out flag.
+      - name: Build libmacbeth_reshade.dylib
+        run: |
+          OUT_DIR="${GITHUB_WORKSPACE}/dist" bash tools/reshade/build_reshade.sh
+          test -f "dist/${DYLIB_NAME}"
+
+      - name: Verify architecture, linkage and signature
+        run: |
+          DYLIB="dist/${DYLIB_NAME}"
+          lipo -info "${DYLIB}"
+          lipo -archs "${DYLIB}" | grep -q "arm64"
+          otool -L "${DYLIB}"
+          otool -D "${DYLIB}"
+          codesign --verify --strict "${DYLIB}"
+          nm -gU "${DYLIB}" | grep -q "_fnv_reshade_bridge_version$"
+          nm -gU "${DYLIB}" | grep -q "_fnv_reshade_compile_fx$"
+          # Overlay ABI (Stage R2A)
+          nm -gU "${DYLIB}" | grep -q "_fnv_reshade_overlay_render$"
+
+      - name: Run ReShade FX compiler regression test
+        run: |
+          python3 tests/reshade_compiler_test.py --dylib "dist/${DYLIB_NAME}"
+
+      - name: Package release asset & compute SHA-256
+        run: |
+          cd dist
+          cp "${DYLIB_NAME}" "${RELEASE_ASSET_NAME}"
+          chmod 755 "${RELEASE_ASSET_NAME}"
+          shasum -a 256 "${DYLIB_NAME}" > "${DYLIB_NAME}.sha256"
+          shasum -a 256 "${RELEASE_ASSET_NAME}" > "${RELEASE_ASSET_NAME}.sha256"
+          cat "${RELEASE_ASSET_NAME}.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: libmacbeth_reshade-macos-arm64
+          path: |
+            dist/libmacbeth_reshade.dylib
+            dist/libmacbeth_reshade.dylib.sha256
+            dist/libmacbeth_reshade-macos-arm64.dylib
+            dist/libmacbeth_reshade-macos-arm64.dylib.sha256
+
+      - name: Publish GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || env.DEFAULT_RELEASE_TAG }}
+        run: |
+          NOTES="Native macOS arm64 ReShade FX → Metal compiler & ImGui overlay bridge built from MacBeth@${GITHUB_SHA:0:7}.
+
+          SHA-256:
+          \`\`\`
+          $(cat dist/${RELEASE_ASSET_NAME}.sha256)
+          \`\`\`"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "dist/${RELEASE_ASSET_NAME}" \
+              "dist/${RELEASE_ASSET_NAME}.sha256" \
+              --clobber
+            gh release edit "${TAG}" --notes "${NOTES}"
+          else
+            gh release create "${TAG}" \
+              "dist/${RELEASE_ASSET_NAME}" \
+              "dist/${RELEASE_ASSET_NAME}.sha256" \
+              --title "Native ReShade Compiler (${TAG})" \
+              --notes "${NOTES}"
+          fi

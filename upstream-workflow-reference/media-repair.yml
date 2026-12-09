@@ -1,0 +1,40 @@
+name: Check media repairs on Intel fallback
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: macos-26-intel
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable:
+    uses: ./.github/workflows/portable.yml
+    with:
+      suite: media
+  media-repairs:
+    needs: portable
+    # Standard Intel capacity is independent of the unavailable ARM64 pool.
+    # Native codec ARM64 regressions remain in media.yml; the iPhone compilation
+    # below still targets ARM64 and validates the existing pinned iOS codecs.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 tests/dshow_source_test.py --reference
+      - run: python3 tests/dshow_source_test.py
+      - run: python3 tests/native_video_test.py
+      - run: python3 tests/movie_draw_test.py --reference
+      - run: python3 tests/movie_draw_test.py
+      - run: python3 tests/touch_settings_test.py
+      - run: python3 tests/app_icon_test.py
+      - run: python3 tests/display_preferences_test.py --reference
+      - run: python3 tests/display_preferences_test.py
+      - run: python3 tools/fetch_codecs.py ios --out build/codecs-ios
+      - run: python3 tools/build.py host-check --codec-prefix build/codecs-ios
