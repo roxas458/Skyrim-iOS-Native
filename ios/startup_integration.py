@@ -106,6 +106,7 @@ NATIVE = r'''
 #import "FNVGuestMemory.h"
 #include "StartupInventory.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <sys/stat.h>
 
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
