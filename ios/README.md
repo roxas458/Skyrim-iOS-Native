@@ -55,3 +55,14 @@ py -3 ios/boot_preflight.py --exe C:\SkyrimTest\TESV.exe --data C:\SkyrimImport\
 ```
 
 The optional resource preflight checks presence and minimal TES4/BSA headers for a subset of base assets and DLC masters; it is not content verification or full archive validation. Exact original build identity, compatible authorized authentication and actual game linking remain explicit blockers even when static metadata passes. No original executable or derived sources are included in CI or the IPA. Device boot diagnostics and original game gameplay remain unverified.
+
+
+# 0.6.1 — Original Engine Validation
+
+0.6.0 workflow 48291456490 completed successfully. The Windows preflight now inventories the imported game-local Bink, D3DX, X3DAudio and Steam libraries, checks PE32/x86 and the DLL header flag, records available fixed version metadata and SHA-256, and distinguishes missing and invalid files. It does not load any library or assert that all exports are supported.
+
+```bat
+py -3 ios/boot_preflight.py --exe C:\SkyrimImport\TESV.exe --data C:\SkyrimImport\Data
+```
+
+An optional `--reference` points to a separate original installation verified through its legitimate distributor; it compares file bytes without executing or changing either copy. A match is not a publisher signature or an iOS authentication result. Never use an unknown downloaded EXE/DLL as a trusted reference. The tool does not approve generation, bypass authentication, or link original game code. Current public IPA remains a synthetic runtime probe; no original game was run on an iPhone. The native authentication and original-link blockers remain explicit even when all local metadata checks succeed.

@@ -15,6 +15,7 @@ class PE32:
         if pe<64 or pe+24>len(data) or data[pe:pe+4]!=b"PE\0\0":
             raise ValueError("Invalid PE header")
         machine,count,optsz=self.u16(pe+4),self.u16(pe+6),self.u16(pe+20)
+        self.characteristics=self.u16(pe+22)
         opt=pe+24
         if machine!=0x14c or optsz<96 or not 1<=count<=96:
             raise ValueError("Expected 32-bit x86 PE")

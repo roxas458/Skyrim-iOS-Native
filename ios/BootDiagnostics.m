@@ -12,7 +12,7 @@ static void record(NSString *stage,NSString *state,NSNumber *result){
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                          inDomains:NSUserDomainMask].firstObject;
         if(!docs)return;
-        NSDictionary *report=@{@"schema":@1,@"version":@"0.6.0",
+        NSDictionary *report=@{@"schema":@1,@"version":@"0.6.1",
              @"mode":@"synthetic_boot_probe",@"last_stage":stage,@"state":state,
              @"result":result?:NSNull.null,@"original_game_executed":@NO,
              @"events":[events copy]};

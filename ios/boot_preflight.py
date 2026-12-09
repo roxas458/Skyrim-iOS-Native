@@ -6,6 +6,7 @@ import pathlib
 import stat
 import struct
 from recompile_engine import inspect
+from engine_validation import dependency_check, reference_compare
 
 # Presence/header checks only, not a content integrity or ownership verifier.
 BASE=("skyrim.esm","update.esm","skyrim - meshes.bsa","skyrim - textures.bsa",
@@ -44,15 +45,20 @@ def data_check(folder):
             "dlc_masters":[n for n in DLC if n in ok],
             "base_header_checks_passed":all(n in ok for n in BASE) and not duplicates}
 
-def preflight(exe,data):
+def preflight(exe,data,reference=None):
     pe=inspect(exe)
     assets=data_check(data)
+    dependencies=dependency_check(exe.parent,pe["static_import_dlls"])
+    identity=reference_compare(exe.parent,reference,dependencies["required_local_dlls"],pe["sha256"]) if reference else None
     blockers=list(pe["blockers"])
+    if not dependencies["local_dll_headers_passed"]:blockers.append("local_dll_header_checks_incomplete")
+    if identity is not None and not identity["all_match"]:blockers.append("reference_file_comparison_failed")
     if not assets["base_header_checks_passed"]:blockers.append("base_resource_header_checks_incomplete")
     # These require independent evidence; static metadata cannot establish them.
     blockers.extend(["exact_original_build_identity_not_verified","authorized_ios_authentication_not_verified",
                      "original_game_native_link_not_verified"])
-    return {"schema":1,"executable":pe,"resources":assets,
+    return {"schema":2,"executable":pe,"resources":assets,"dependencies":dependencies,
+            "reference_comparison":identity,
             "blockers":blockers,"original_game_boot_ready":False,
             "original_game_executed":False}
 
@@ -60,8 +66,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--exe",required=True,type=pathlib.Path)
     p.add_argument("--data",required=True,type=pathlib.Path)
+    p.add_argument("--reference",type=pathlib.Path,help="Separate verified original installation (optional; byte comparison only)")
     args=p.parse_args()
-    try: result=preflight(args.exe,args.data)
+    try: result=preflight(args.exe,args.data,args.reference)
     except (OSError,ValueError,struct.error) as e:
         print(json.dumps({"schema":1,"error":str(e),"original_game_boot_ready":False}))
         return 2
