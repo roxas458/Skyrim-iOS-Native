@@ -577,6 +577,19 @@ class FnEmitter:
                 raise Unsupported(f"callother {name}")
             return self.wr(out, e)
         a = [self.rdU(v) for v in ins[1:]]
+        # Legacy SSE/MMX userops: enforce operand widths before emitting helpers.
+        if name == "sqrtps":
+            if n == 16 and len(a) == 2 and all(v[2] == 16 for v in ins[1:]):
+                return self.wr(out, f"SQRTPS({a[1]})")
+            raise Unsupported(f"callother {name} operand shape")
+        if name == "psllw":
+            if n in (8, 16) and len(a) == 2 and ins[1][2] == n and ins[2][2] in (1, 8, n):
+                return self.wr(out, f"PSLLW({a[0]},{a[1]},{n})")
+            raise Unsupported(f"callother {name} operand shape")
+        if name == "packssdw":
+            if n in (8, 16) and len(a) == 2 and all(v[2] == n for v in ins[1:]):
+                return self.wr(out, f"PACKSSDW({a[0]},{a[1]},{n})")
+            raise Unsupported(f"callother {name} operand shape")
         simple = {
             "rdtsc": "(U)rt_rdtsc()",
             # XGETBV reads XCR0. rt_cpuid advertises no OSXSAVE/AVX, so this is unreachable

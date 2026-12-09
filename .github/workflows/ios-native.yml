@@ -71,6 +71,14 @@ jobs:
           fi
           "$RUNNER_TEMP/translation-test" | tee ios-logs/translation-native.log
           cp "$RUNNER_TEMP/translation-suite/inventory.json" ios-logs/translation-inventory.json
+      - name: Validate packed SIMD translation and lane semantics
+        run: |
+          set -euo pipefail
+          python3 ios/test_simd_emitter.py 2>&1 | tee ios-logs/simd-emitter.log
+          xcrun clang -arch "$HOST_ARCH" -std=gnu11 -O2 -I upstream/recomp ios/simd_test.c -o "$RUNNER_TEMP/simd-test"
+          "$RUNNER_TEMP/simd-test" | tee ios-logs/simd-native.log
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=18.0 -std=gnu11 -O2 -I upstream/recomp -c ios/simd_test.c -o "$RUNNER_TEMP/simd-ios.o"
+          xcrun lipo "$RUNNER_TEMP/simd-ios.o" -verify_arch arm64
       - name: Execute XAudio2 mixer regression tests on macOS host
         run: |
           set -euo pipefail

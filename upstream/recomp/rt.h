@@ -157,6 +157,48 @@ static inline U RCPPS(U s) { U r = s; for (int i = 0; i < 4; i++) r = SETF(r, i,
 static inline U RSQRTSS(U d, U s) { return SETF(d, 0, 1.0f / sqrtf(LANEF(s, 0))); }
 static inline U PADDUSW(U a, U b) { U r = 0; for (int i = 0; i < 8; i++) { uint32_t x = (uint32_t)(a >> (16 * i)) & 0xffff, y = (uint32_t)(b >> (16 * i)) & 0xffff, z = x + y; r |= (U)(z > 0xffff ? 0xffff : z) << (16 * i); } return r; }
 
+// Legacy x86 packed operations; n is the MMX (8) or XMM (16) byte width.
+// PSLLW uses the low 64 bits of a register count, with no modulo reduction.
+static inline U PSLLW(U a, U count, int n) {
+    uint64_t k = (uint64_t)count;
+    if (k >= 16) return 0;
+    U r = 0;
+    for (int i = 0; i < n / 2; ++i) {
+        uint32_t v = (uint16_t)(a >> (16 * i));
+        r |= (U)(uint16_t)(v << (unsigned)k) << (16 * i);
+    }
+    return r;
+}
+static inline U PACKSSDW(U a, U b, int n) {
+    U r = 0;
+    for (int i = 0; i < n / 2; ++i) {
+        U src = i < n / 4 ? a : b;
+        S v = SX((src >> (32 * (i % (n / 4)))) & MASK(4), 4);
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        r |= (U)(uint16_t)v << (16 * i);
+    }
+    return r;
+}
+// Like the existing SSE helpers, this models lane values, not the complete
+// MXCSR exception/rounding/DAZ/FTZ state. Preserve quieted NaN payloads and -0.
+static inline U SQRTPS(U s) {
+    U r = 0;
+    for (int i = 0; i < 4; ++i) {
+        uint32_t bits = (uint32_t)(s >> (32 * i));
+        uint32_t absbits = bits & 0x7fffffffu;
+        uint32_t out;
+        if (absbits > 0x7f800000u) out = bits | 0x00400000u;
+        else if ((bits & 0x80000000u) && absbits != 0) out = 0xffc00000u;
+        else {
+            float x = LANEF(s, i), y = sqrtf(x);
+            memcpy(&out, &y, sizeof(out));
+        }
+        r |= (U)out << (32 * i);
+    }
+    return r;
+}
+
 // ---- fast path (narrow values, cached registers) ----------------------------------------------
 typedef uint64_t V;
 typedef int64_t SV;
