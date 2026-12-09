@@ -1,0 +1,37 @@
+name: ARM64 Linux compile-only validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - ios/compile_arm64_linux.py
+      - ios/compile_arm64_wsl.sh
+      - ios/translation_audit.py
+      - ios/recompile_suite.py
+      - upstream/recomp/rt.h
+      - tools/translate/**
+      - .github/workflows/arm64-linux.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Generate independent test sources and compile
+        run: |
+          set -euo pipefail
+          bash -n ios/compile_arm64_wsl.sh
+          python3 ios/test_translation_audit.py
+          python3 ios/recompile_suite.py --out "$RUNNER_TEMP/fixture"
+          python3 ios/compile_arm64_linux.py --generated "$RUNNER_TEMP/fixture/generated" --entry 0x401000 --out "$RUNNER_TEMP/arm64" --jobs 2
+          python3 ios/compile_arm64_linux.py --generated "$RUNNER_TEMP/fixture/generated" --entry 0x401000 --out "$RUNNER_TEMP/arm64" --jobs 2
+          python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["compile_complete"] and r["compiled_objects"] == r["cached_objects"] and r["native_dispatch_entries"] == 3 and not r["game_build_ready"]' "$RUNNER_TEMP/arm64/compile-report.json"
+          aarch64-linux-gnu-readelf -h "$RUNNER_TEMP/arm64/engine-arm64-linux.o"

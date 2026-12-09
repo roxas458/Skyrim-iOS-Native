@@ -108,3 +108,24 @@ Only the aggregate translation inventory is relevant to subsequent discussion.
 No playable game target or authentication substitute is enabled. Any
 successful static output still has game_build_ready=false; linking and
 ordinary supported authentication are independent prerequisites.
+
+## 0.7.2 — Automated native engine compilation preparation
+
+Run from Windows CMD after updating the repository:
+
+```bat
+wsl bash /mnt/c/Skyrim-iOS-Native/ios/compile_arm64_wsl.sh
+```
+
+The wrapper defaults to /mnt/c/SkyrimNativeRecompiled/generated_simd and
+/mnt/c/SkyrimImport/TESV.exe. It installs the Ubuntu ARM64 Linux cross
+compiler only when required. An optional third positional argument changes
+the output location. The default is $HOME/skyrim-native-arm64-linux.
+Set SKYRIM_JOBS=1 for low-memory systems (default 2). Existing valid
+objects are reused by source hash and toolchain/header configuration.
+Local logs may contain derived code; share only the aggregate
+compile-report.json, not objects, generated code or raw compiler logs.
+The compiler uses -O0 for the first compatibility pass. The final object
+is a relocatable ARM64 Linux ELF object; it is not an iOS Mach-O,
+not an executable, and does not resolve host API imports or implement
+authentication. Original code is never supplied to public CI.

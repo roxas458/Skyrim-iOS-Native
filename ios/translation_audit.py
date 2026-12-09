@@ -11,7 +11,9 @@ def file_digest(path):
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError("Expected regular generated file")
     with path.open("rb") as f:
-        return hashlib.file_digest(f,"sha256").hexdigest()
+        h=hashlib.sha256()
+        for block in iter(lambda:f.read(1024*1024),b""):h.update(block)
+        return h.hexdigest()
 
 def array(text,name):
     matches=re.findall(r"\b"+name+r"\s*\[\s*\]\s*=\s*\{([^}]*)\}\s*;",text)
