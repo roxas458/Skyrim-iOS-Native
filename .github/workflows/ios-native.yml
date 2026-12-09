@@ -23,28 +23,26 @@ jobs:
           test "$(uname -m)" = arm64
           mkdir -p ios-logs
           python3 ios/check_engine.py --logs ios-logs
-      - name: Link UIKit Metal surface probe (not a game)
+      - name: Link native MacBeth Runtime probe (not a game)
         run: |
           set -euo pipefail
-          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-          APP="$RUNNER_TEMP/Payload/SkyrimNativeSurfaceProbe.app"
+          APP="$RUNNER_TEMP/RuntimePayload/Payload/SkyrimNativeRuntimeProbe.app"
           mkdir -p "$APP"
-          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 \
-            -isysroot "$SDK" -fobjc-arc -O2 -I macos -I ios \
-            ios/FNVIOSSurface.m ios/MetalSurfaceProbe.m \
-            -framework UIKit -framework Foundation -framework QuartzCore \
-            -framework Metal -framework CoreGraphics \
-            -o "$APP/SkyrimNativeSurfaceProbe" 2>&1 | tee ios-logs/surface-link.log
-          cp ios/SurfaceProbe-Info.plist "$APP/Info.plist"
+          python3 ios/build_runtime_probe.py --out "$APP/SkyrimNativeRuntimeProbe" 2>&1 | tee ios-logs/runtime-link.log
+          cp ios/RuntimeProbe-Info.plist "$APP/Info.plist"
           plutil -lint "$APP/Info.plist"
-          xcrun lipo "$APP/SkyrimNativeSurfaceProbe" -verify_arch arm64
-          xcrun vtool -show-build "$APP/SkyrimNativeSurfaceProbe" | tee ios-logs/surface-platform.log
-          grep -Eq 'platform[[:space:]]+IOS$' ios-logs/surface-platform.log
-          (cd "$RUNNER_TEMP"; zip -qr "$GITHUB_WORKSPACE/SkyrimNative-SurfaceProbe.ipa" Payload)
+          xcrun lipo "$APP/SkyrimNativeRuntimeProbe" -verify_arch arm64
+          xcrun vtool -show-build "$APP/SkyrimNativeRuntimeProbe" | tee ios-logs/runtime-platform.log
+          grep -Eq 'platform[[:space:]]+IOS$' ios-logs/runtime-platform.log
+          xcrun nm -gU "$APP/SkyrimNativeRuntimeProbe" > ios-logs/runtime-symbols.log
+          for sym in host_run_guest rt_call host_find_shim d3d_backend_present fnv_audio_mix fnv_ios_runtime_probe; do
+            grep -q "_$sym"'$' ios-logs/runtime-symbols.log
+          done
+          (cd "$RUNNER_TEMP/RuntimePayload"; zip -qr "$GITHUB_WORKSPACE/SkyrimNative-RuntimeProbe.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:
-          name: SkyrimNative-SurfaceProbe
-          path: SkyrimNative-SurfaceProbe.ipa
+          name: SkyrimNative-RuntimeProbe
+          path: SkyrimNative-RuntimeProbe.ipa
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

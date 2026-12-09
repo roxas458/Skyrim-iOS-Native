@@ -76,6 +76,10 @@ static uint32_t active_occ_idx; // 1-based index into hqueries, 0 = none
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
 static CAMetalLayer *layer;
+#ifdef FNV_IOS_RUNTIME_PROBE
+static unsigned ios_probe_completed_frames;
+unsigned fnv_ios_probe_completed_frames(void) { return ios_probe_completed_frames; }
+#endif
 
 // iOS presents through CoreAnimation's display cadence; the macOS-only
 // displaySyncEnabled switch is not available on iPhone/iPad.
@@ -2664,7 +2668,16 @@ static void d3d_backend_present_impl(D3DState *s) {
                 }
             }
         }
+#ifdef FNV_IOS_RUNTIME_PROBE
+        // The probe runs without frame interpolation. Wait for actual GPU
+        // completion, not just a successful HRESULT from the guest shim.
+        id<MTLCommandBuffer> probeCommand = cmd;
+        flush_cmd(1, 1);
+        if (drawable && final_tex && probeCommand.status == MTLCommandBufferStatusCompleted)
+            ++ios_probe_completed_frames;
+#else
         flush_cmd(0, 1);
+#endif
         if (did_lsfg && layer) {
             if (apple_extra_count > 0) {
                 for (int i = 0; i < apple_extra_count; i++) {

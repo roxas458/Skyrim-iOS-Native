@@ -62,7 +62,7 @@ def main():
     for scope in ("core", "shared", "inventory"):
         group = [r for r in rows if r["scope"] == scope]
         print(f"{scope}: {sum(r['arm64_verified'] for r in group)}/{len(group)}")
-    return 0 if all(r["arm64_verified"] for r in rows if r["scope"]=="core") else 1
+    return 0 if all(r["arm64_verified"] for r in rows) else 1
 
 
 if __name__ == "__main__":
