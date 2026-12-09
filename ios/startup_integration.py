@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Bounded PE32 startup plan and native iOS preparation, with no guest execution."""
+import hashlib
+import json
+import re
+import struct
+
+from dependency_audit import import_items
+from pe_metadata import PE32
+
+MAX_IMAGE = 128 * 1024 * 1024
+
+def startup_plan(pe):
+    if not 0 < pe.headers <= pe.size_image <= MAX_IMAGE or pe.base < 0x10000 or pe.base + pe.size_image > 0x10000000:
+        raise ValueError("Unsupported image range")
+    if any(va < pe.headers for _, va, extent, _, _, _ in pe.sections if extent):
+        raise ValueError("Section overlaps PE headers")
+    executable = [(va, va+extent) for _,va,extent,_,_,flags in pe.sections if flags & 0x20000000 and extent]
+    if not any(a <= pe.entry < b for a,b in executable):
+        raise ValueError("Entry not executable")
+    image = bytearray(pe.size_image)
+    image[:pe.headers] = pe.data[:pe.headers]
+    sections = [(0,0,pe.headers)]
+    for _,va,extent,rp,rs,_ in pe.sections:
+        if rs:
+            image[va:va+rs] = pe.data[rp:rp+rs]
+            sections.append((va,rp,rs))
+    def range_ok(address,size):
+        rva = address - pe.base
+        return 0 <= rva <= pe.size_image and 0 <= size <= pe.size_image-rva
+    tls = dict(start=0,size=0,zero=0,index=0,callbacks=[])
+    rva,size = pe.directory(9)
+    if rva or size:
+        if not rva or size < 24 or not range_ok(pe.base+rva,24):
+            raise ValueError("Invalid TLS directory")
+        pe.mapped(rva,24)
+        start,end,index,callbacks,zero,_=struct.unpack_from("<6I",image,rva)
+        if end < start or end-start+zero > 16*1024*1024 or not range_ok(start,end-start) or not range_ok(index,4):
+            raise ValueError("Invalid TLS template or index")
+        tls.update(start=start,size=end-start,zero=zero,index=index)
+        if callbacks:
+            for i in range(4096):
+                slot=callbacks+i*4
+                if not range_ok(slot,4): raise ValueError("TLS callback table out of image")
+                target=struct.unpack_from("<I",image,slot-pe.base)[0]
+                if not target: break
+                if not any(a<=target-pe.base<b for a,b in executable):
+                    raise ValueError("TLS callback is not executable")
+                tls["callbacks"].append(target)
+            else: raise ValueError("Unterminated TLS callbacks")
+    imports=import_items(pe)
+    auth=[(kind,dll,name) for kind,dll,name in imports if dll.startswith("steam_api")]
+    # Map the normal import address table layout, not the original functions.
+    slots=[]
+    rva,size=pe.directory(1)
+    if rva:
+        for i in range(min(size//20,4096)):
+            off=pe.mapped(rva+i*20,20)
+            lookup,stamp,chain,dll_rva,iat=struct.unpack_from("<5I",pe.data,off)
+            if not any((lookup,stamp,chain,dll_rva,iat)): break
+            dll=pe.string(dll_rva).casefold()
+            if not iat: raise ValueError("Missing IAT")
+            for k in range(4096):
+                val=pe.u32(pe.mapped((lookup or iat)+k*4,4))
+                if not range_ok(pe.base+iat+k*4,4): raise ValueError("IAT outside image")
+                if not val: break
+                name="#"+str(val&65535) if val&0x80000000 else pe.string(val+2)
+                slots.append((pe.base+iat+k*4,dll,name))
+                if len(slots)>4096: raise ValueError("Too many IAT slots")
+            else: raise ValueError("Unterminated IAT")
+        else: raise ValueError("Unterminated import descriptors")
+    if len({a for a,_,_ in slots})!=len(slots): raise ValueError("Duplicate IAT slots")
+    return dict(base=pe.base,image_size=pe.size_image,entry=pe.base+pe.entry,
+                file_size=len(pe.data),file_sha256=hashlib.sha256(pe.data).hexdigest(),
+                sections=sections,tls=tls,iat_slots=slots,authentication_import_count=len(auth),
+                delay_import_present=bool(pe.directory(13)[0]))
+
+def header(plan):
+    t=plan["tls"]
+    lines=["#pragma once",
+           f'#define STARTUP_FILE_SHA "{plan["file_sha256"]}"',
+           f'#define STARTUP_FILE_SIZE {plan["file_size"]}u',
+           f'#define STARTUP_IMAGE_BASE {plan["base"]}u',
+           f'#define STARTUP_IMAGE_SIZE {plan["image_size"]}u',
+           f'#define STARTUP_TLS_START {t["start"]}u',
+           f'#define STARTUP_TLS_SIZE {t["size"]}u',
+           f'#define STARTUP_TLS_ZERO {t["zero"]}u',
+           f'#define STARTUP_TLS_INDEX {t["index"]}u',
+           f'#define STARTUP_CALLBACK_COUNT {len(t["callbacks"])}u',
+           f'#define STARTUP_AUTH_IMPORT_COUNT {plan["authentication_import_count"]}u',
+           f'#define STARTUP_DELAY_IMPORT {int(plan["delay_import_present"])}',
+           "static const uint32_t startup_sections[][3]={"]
+    lines += ["{"+",".join(str(v)+"u" for v in row)+"}," for row in plan["sections"]]
+    lines += ["};","static const uint32_t startup_callbacks[]={"]
+    lines += [str(v)+"u," for v in t["callbacks"]]
+    lines += ["0};","static const struct {uint32_t address; const char *dll,*name;} startup_slots[]={"]
+    for address,dll,name in plan["iat_slots"]:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+",dll) or not re.fullmatch(r"[A-Za-z0-9_@?$.#-]+",name):
+            raise ValueError("Invalid import spelling")
+        lines.append("{"+str(address)+"u,"+json.dumps(dll)+","+json.dumps(name)+"},")
+    lines += ["{0,0,0}};",""]
+    return "\n".join(lines)
+
+NATIVE = r'''
+#import <CommonCrypto/CommonDigest.h>
+#import "FNVGuestMemory.h"
+#include "StartupInventory.h"
+#include <stdlib.h>
+#include <sys/stat.h>
+
+static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.3",
+        @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
+        @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
+        @"authentication_verified":@NO,@"game_build_ready":@NO,
+        @"steam_import_count":@(STARTUP_AUTH_IMPORT_COUNT),
+        @"delay_import_present":@(STARTUP_DELAY_IMPORT)} mutableCopy];
+    NSURL *exe=[gameRoot URLByAppendingPathComponent:@"TESV.exe"];
+    struct stat st;
+    if(lstat(exe.fileSystemRepresentation,&st)||!S_ISREG(st.st_mode)||st.st_size!=STARTUP_FILE_SIZE) {
+        r[@"error"]=@"Select your matching local TESV.exe in the Skyrim folder."; return r;
+    }
+    NSData *bytes=[NSData dataWithContentsOfURL:exe options:0 error:nil];
+    if(bytes.length!=STARTUP_FILE_SIZE) { r[@"error"]=@"Executable read failed";return r; }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(bytes.bytes,(CC_LONG)bytes.length,digest);
+    char hex[65];
+    for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+2*i,3,"%02x",digest[i]);
+    if(strcmp(hex,STARTUP_FILE_SHA)) {r[@"error"]=@"Executable does not match the compiled build";return r;}
+    if(MEM||host_import_count) {r[@"error"]=@"Restart the application before preparing another image";return r;}
+    uint8_t *guest=fnv_reserve_guest();
+    if(guest==MAP_FAILED){r[@"error"]=@"Guest memory reservation failed";return r;}
+    // The layout was range-checked at build time and the complete local file
+    // hash must match. Still check the copy ranges before every copy.
+    for(unsigned i=0;i<sizeof startup_sections/sizeof startup_sections[0];i++) {
+        uint64_t va=startup_sections[i][0],off=startup_sections[i][1],len=startup_sections[i][2];
+        if(va+len>STARTUP_IMAGE_SIZE||off+len>bytes.length){
+            munmap(guest,1ull<<32);r[@"error"]=@"Invalid section bounds";return r;
+        }
+        memcpy(guest+STARTUP_IMAGE_BASE+va,(const uint8_t*)bytes.bytes+off,len);
+    }
+    uint8_t *tls=NULL;
+    if(STARTUP_TLS_INDEX){
+        tls=calloc(1,STARTUP_TLS_SIZE+STARTUP_TLS_ZERO+1u);
+        if(!tls){munmap(guest,1ull<<32);r[@"error"]=@"TLS allocation failed";return r;}
+        memcpy(tls,guest+STARTUP_TLS_START,STARTUP_TLS_SIZE);
+    }
+    MEM=guest;host_image_base=STARTUP_IMAGE_BASE;
+    r[@"image_mapped"]=@YES;
+    host_tls_template=tls;host_tls_template_size=STARTUP_TLS_SIZE;
+    host_tls_block_size=STARTUP_TLS_SIZE+STARTUP_TLS_ZERO;
+    if(STARTUP_TLS_INDEX)P32(STARTUP_TLS_INDEX,0);
+    // Prepare the real host thread and validate the resulting TEB/TLS state.
+    // No guest function, including TLS callbacks or entry point, is invoked.
+    static CPU cpu;
+    host_thread_init(&cpu,1u<<20);
+    uint32_t teb=REG(&cpu,272);
+    BOOL threadOK=teb && G32(teb+0x18)==teb && REG(&cpu,R_ESP)>=G32(teb+8) &&
+                  REG(&cpu,R_ESP)<G32(teb+4);
+    r[@"thread_prepared"]=@(threadOK);
+    BOOL tlsOK=!STARTUP_TLS_INDEX;
+    if(threadOK&&STARTUP_TLS_INDEX) {
+        uint32_t array=G32(teb+0x2c),block=array?G32(array):0;
+        tlsOK=block && !memcmp(MEM+block,tls,STARTUP_TLS_SIZE);
+        if(tlsOK)for(unsigned i=0;i<STARTUP_TLS_ZERO;i++)if(MEM[block+STARTUP_TLS_SIZE+i]){tlsOK=NO;break;}
+    }
+    r[@"tls_template_verified"]=@(tlsOK);
+    unsigned missingCallbacks=0,missingImports=0,steamSlots=0;
+    for(unsigned i=0;i<STARTUP_CALLBACK_COUNT;i++)if(!rt_has_fn(startup_callbacks[i]))missingCallbacks++;
+    for(unsigned i=0;startup_slots[i].address;i++){
+        if(!strncmp(startup_slots[i].dll,"steam_api",9)){steamSlots++;continue;}
+        if(!host_find_shim(startup_slots[i].dll,startup_slots[i].name))missingImports++;
+    }
+    r[@"tls_callbacks"]=@(STARTUP_CALLBACK_COUNT);
+    r[@"missing_tls_callbacks"]=@(missingCallbacks);
+    r[@"missing_nonsteam_import_registrations"]=@(missingImports);
+    r[@"steam_iat_slots_unmodified"]=@(steamSlots);
+    r[@"iat_bound"]=@NO;
+    r[@"error"]=@"Startup blocked: supported Steam authentication and full import binding required";
+    return r;
+}
+'''
+
+def adapt_app(app):
+    anchor="extern const int rt_fn_count;"
+    if app.count(anchor)!=1: raise ValueError("Unexpected production app")
+    app=app.replace(anchor,anchor+"\n"+NATIVE)
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.3')
+    anchor="    self.status.text=message;"
+    if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
+    app=app.replace(anchor,anchor+r'''
+    UIButton *prepare=[UIButton buttonWithType:UIButtonTypeSystem];
+    [prepare setTitle:@"Prepare local engine (diagnostics)" forState:UIControlStateNormal];
+    prepare.translatesAutoresizingMaskIntoConstraints=NO;
+    [prepare addTarget:self action:@selector(prepareEngine:) forControlEvents:UIControlEventTouchUpInside];
+    prepare.enabled=paths&&dispatchOK;
+    [self.view addSubview:prepare];
+    [NSLayoutConstraint activateConstraints:@[
+        [prepare.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [prepare.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12]
+    ]];
+''')
+    anchor="\n@end\n@interface ProductionDelegate"
+    if app.count(anchor)!=1: raise ValueError("Unexpected controller end")
+    app=app.replace(anchor,r'''
+- (void)prepareEngine:(UIButton *)button {
+    button.enabled=NO;
+    self.status.text=@"Preparing local engine; no game code will execute.";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSDictionary *result=prepareOriginalImage(self.environment.gameRoot);
+        NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
+        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"StartupDiagnostics.json"] options:NSDataWritingAtomic error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\n%@\n%@",
+                [result[@"image_mapped"] boolValue]?@"YES":@"NO",
+                [result[@"thread_prepared"] boolValue]?@"YES":@"NO",
+                [result[@"tls_template_verified"] boolValue]?@"YES":@"NO",
+                result[@"error"]?:@"Game launch blocked",
+                saved?@"StartupDiagnostics.json saved":@"Diagnostic write failed"];
+            if(!MEM)button.enabled=YES;
+        });
+    });
+}
+@end
+@interface ProductionDelegate''')
+    return app
+
+def self_test():
+    from boot_fixture import image
+    original=image()
+    p=startup_plan(PE32(original))
+    assert p["entry"]==0x401000 and p["iat_slots"]==[(0x402050,"kernel32.dll","GetCurrentProcessId")]
+    assert p["tls"]["callbacks"]==[] and p["authentication_import_count"]==0
+    b=bytearray(original)
+    # Synthetic TLS in the existing writable fixture section.
+    struct.pack_into("<II",b,0x98+96+9*8,0x2100,24)
+    struct.pack_into("<6I",b,1536+0x100,0x402140,0x402144,0x402148,0x402150,8,0)
+    struct.pack_into("<II",b,1536+0x150,0x401100,0)
+    p=startup_plan(PE32(bytes(b)))
+    assert p["tls"]["size"]==4 and p["tls"]["zero"]==8 and p["tls"]["callbacks"]==[0x401100]
+    assert "STARTUP_CALLBACK_COUNT 1u" in header(p)
+    struct.pack_into("<I",b,1536+0x150,0x402100)
+    try: startup_plan(PE32(bytes(b)))
+    except ValueError: pass
+    else: raise AssertionError("Non-executable TLS callback accepted")
+    print("PASS: startup PE layout, IAT, TLS template and callback validation")
+
+if __name__=="__main__":
+    self_test()
