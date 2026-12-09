@@ -391,7 +391,11 @@ static void XA2_CreateMasteringVoice(CPU *c) {
     uint32_t rate = ARG(c, 3);
     if (!ppVoice) { RET(c, 0x80070057u, 7); return; }
 
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+    if (!fnv_audio_start()) { P32(ppVoice,0); RET(c,0x88960004u,7); return; }
+#else
     fnv_audio_start();
+#endif
     if (!ch) ch = 2;
     if (!rate) rate = 48000;
 
@@ -452,6 +456,18 @@ static void XA2_CreateSourceVoice(CPU *c) {
             fmt_tag = (uint16_t)sub;
     }
 
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+    if (!ch || ch > 8 || rate < 100 || rate > 384000) {
+        P32(ppVoice,0); RET(c,0x80070057u,8); return;
+    }
+    int supported_pcm = (fmt_tag==1 && (bits==8||bits==16||bits==24||bits==32)) ||
+                        (fmt_tag==3 && bits==32);
+    int compressed = fmt_tag==0x0161||fmt_tag==0x0162||fmt_tag==0x0002||fmt_tag==0x0011;
+#ifndef SKYRIM_HAVE_FFMPEG
+    if (compressed) { P32(ppVoice,0); RET(c,0x88960004u,8); return; }
+#endif
+    if (!supported_pcm && !compressed) { P32(ppVoice,0); RET(c,0x80070057u,8); return; }
+#endif
     int vid = xa2_voice_alloc(ch ? ch : 1, rate ? rate : 44100);
     if (vid < 0) { RET(c, 0x8007000eu, 8); return; }
 
@@ -667,6 +683,14 @@ static void SV_SubmitSourceBuffer(CPU *c) {
     uint16_t fmt = m->fmt_tag;
     int is_compressed = (fmt == 0x0161 || fmt == 0x0162 || fmt == 0x0002 || fmt == 0x0011);
 
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+    if (!audio_bytes || !pData || (uint64_t)pData+audio_bytes>0x100000000ull ||
+        audio_bytes>64u*1024*1024 ||
+        (!is_compressed && (!m->block_align || audio_bytes%m->block_align ||
+          (uint64_t)(audio_bytes/m->block_align)*ch*sizeof(float)>64ull*1024*1024))) {
+        pthread_mutex_unlock(&xa2_meta_lock); RET(c,0x80070057u,3); return;
+    }
+#endif
     if (is_compressed) {
 #ifdef SKYRIM_HAVE_FFMPEG
         rc = xa2_decode_ffmpeg_buffer(m, pData ? (MEM + pData) : NULL, audio_bytes, flags, &pcm, &frames);
@@ -686,15 +710,24 @@ static void SV_SubmitSourceBuffer(CPU *c) {
             fprintf(stderr, "[xaudio2] SubmitSourceBuffer #%u vid=%d fmt=%#x bytes=%u -> frames=%u loop=%u (xwma=%u)\n",
                     xa2_submit_total, vid, fmt, audio_bytes, frames, loop_cnt, xa2_xwma_submits);
         }
-        xa2_voice_submit(vid, pcm, frames, ch, play_begin, play_len,
+        int queued = xa2_voice_submit(vid, pcm, frames, ch, play_begin, play_len,
                          loop_begin, loop_len, loop_cnt, context);
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+        if(queued!=0)rc=-1;
+#else
+        (void)queued;
+#endif
     } else if (xa2_log_budget > 0) {
         xa2_log_budget--;
         fprintf(stderr, "[xaudio2] SubmitSourceBuffer decode failed vid=%d fmt=%#x bytes=%u\n",
                 vid, fmt, audio_bytes);
     }
     free(pcm);
-    RET(c, 0, 3);
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+    RET(c,rc==0?0:0x80004005u,3);
+#else
+    RET(c,0,3);
+#endif
 }
 
 static void SV_FlushSourceBuffers(CPU *c) {

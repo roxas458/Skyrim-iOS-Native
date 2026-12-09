@@ -1,4 +1,4 @@
-name: iOS Native Engine 0.4.0
+name: iOS Native Engine 0.5.0
 on:
   workflow_dispatch:
   push:
@@ -7,6 +7,8 @@ on:
       - ios/**
       - upstream/recomp/**
       - tools/translate/**
+      - macos/FNVNativeMedia.*
+      - macos/FNVXAudioMixer.c
       - .github/workflows/ios-native.yml
 permissions:
   contents: read
@@ -35,6 +37,13 @@ jobs:
           xcrun lipo "$RUNNER_TEMP/emitter-test" -verify_arch arm64
           "$RUNNER_TEMP/emitter-test" | tee ios-logs/recompiler-native.log
           cp "$GEN/emit_report.json" ios-logs/recompiler-report.json
+      - name: Execute XAudio2 mixer regression tests on ARM64
+        run: |
+          set -euo pipefail
+          xcrun clang -arch arm64 -std=gnu11 -O2 -DFNV_STRICT_AUDIO_CLOCK \
+            -I macos macos/FNVXAudioMixer.c ios/xaudio_mixer_test.c -o "$RUNNER_TEMP/xaudio-test"
+          xcrun lipo "$RUNNER_TEMP/xaudio-test" -verify_arch arm64
+          "$RUNNER_TEMP/xaudio-test" | tee ios-logs/xaudio-mixer-test.log
       - name: Link native MacBeth Runtime probe (not a game)
         run: |
           set -euo pipefail

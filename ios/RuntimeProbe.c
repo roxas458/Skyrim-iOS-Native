@@ -6,6 +6,7 @@
 #include "FNVDisplay.h"
 #include "FNVLSFG.h"
 #include "FNVPad.h"
+extern void fnv_wait_active(void);
 #include <stdlib.h>
 #include <sys/stat.h>
 extern void host_path(const char *,char *,size_t);
@@ -56,6 +57,64 @@ static int call(CPU *c,uint32_t addr,const uint32_t *args,
     return addr && invoke(c,addr,args,n,value);
 }
 
+// Real guest COM path, actual PCM output callback, no game audio assets.
+// A quiet, short synthetic tone is the only audible test.
+static int xaudio_device_probe(CPU *c) {
+    uint32_t v=0,clsid=gmalloc(16),iid=gmalloc(16),out=gmalloc(4);
+    static const uint8_t cls[16]={0x49,0x9b,0xda,0x3e,0x85,0x20,0x8b,0x49,0x9b,0xb2,0x39,0xa6,0x77,0x84,0x93,0xde};
+    static const uint8_t interface[16]={0x58,0x1f,0xcf,0x8b,0xe7,0x9f,0x83,0x45,0x8a,0xc6,0xe2,0xad,0xc4,0x65,0xc8,0xbb};
+    memcpy(MEM+clsid,cls,16);memcpy(MEM+iid,interface,16);
+    uint32_t cocreate=import_address("ole32.dll","CoCreateInstance");
+    if(!call(c,cocreate,(uint32_t[]){clsid,0,1,iid,out},5,&v)||v||!G32(out))return 15;
+    uint32_t engine=G32(out),master=0,source=0;
+    int result=16;
+    if(!call(c,method(engine,5),(uint32_t[]){engine,0,0},3,&v)||v)goto done;
+    if(!call(c,method(engine,10),(uint32_t[]){engine,out,2,48000,0,0,0},7,&v)||v||!G32(out))goto done;
+    master=G32(out);
+    uint32_t fmt=gmalloc(18);
+    // WAVEFORMATEX, stereo signed PCM16 at 48 kHz.
+    P32(fmt,0x00020001u);P32(fmt+4,48000);P32(fmt+8,192000);P32(fmt+12,0x00100004u);
+    if(!call(c,method(engine,8),(uint32_t[]){engine,out,fmt,0,0x40000000u,0,0,0},8,&v)||v||!G32(out))goto done;
+    source=G32(out);
+    enum {FRAMES=24000};
+    uint32_t pcm=gmalloc(FRAMES*4),desc=gmalloc(36),state=gmalloc(16);
+    for(unsigned i=0;i<FRAMES;i++){
+        double fade=fmin(1.0,fmin(i/960.0,(FRAMES-1-i)/960.0));
+        int16_t l=(int16_t)(1100.0*fade*sin(2.0*3.141592653589793*440.0*i/48000.0));
+        int16_t rr=(int16_t)(1100.0*fade*sin(2.0*3.141592653589793*523.25*i/48000.0));
+        memcpy(MEM+pcm+4*i,&l,2);memcpy(MEM+pcm+4*i+2,&rr,2);
+    }
+    P32(desc,0x40);P32(desc+4,FRAMES*4);P32(desc+8,pcm);P32(desc+32,0x1234);
+    if(!call(c,method(source,21),(uint32_t[]){source,desc,0},3,&v)||v)goto done;
+    if(!call(c,method(source,25),(uint32_t[]){source,state},2,&v)||v||
+       G32(state)!=0x1234||G32(state+4)!=1)goto done;
+    uint64_t baseline=fnv_audio_nonzero_frames();
+    uint64_t rendered=fnv_audio_rendered_frames();
+    if(!call(c,method(source,19),(uint32_t[]){source,0,0},3,&v)||v)goto done;
+    result=17;
+    for(unsigned i=0;i<150;i++){
+        fnv_wait_active();
+        if(!call(c,method(source,25),(uint32_t[]){source,state},2,&v)||v)break;
+        uint64_t played;
+        memcpy(&played,MEM+state+8,8);
+        if(G32(state+4)==0&&played>=FRAMES&&
+           fnv_audio_rendered_frames()-rendered>=FRAMES&&
+           fnv_audio_nonzero_frames()-baseline>=FRAMES/2){
+            result=0;break;
+        }
+        usleep(20000);
+    }
+done:
+    if(source){
+        (void)call(c,method(source,20),(uint32_t[]){source,0,0},3,&v);
+        (void)call(c,method(source,18),(uint32_t[]){source},1,&v);
+    }
+    if(master)(void)call(c,method(master,18),(uint32_t[]){master},1,&v);
+    (void)call(c,method(engine,2),(uint32_t[]){engine},1,&v);
+    fnv_audio_stop();
+    return result;
+}
+
 int fnv_ios_runtime_probe(void) {
     MEM=fnv_reserve_guest();
     if (MEM==MAP_FAILED) { MEM=NULL; return 1; }
@@ -96,6 +155,9 @@ int fnv_ios_runtime_probe(void) {
             fabsf(left[i]-expected)>0.001f||
             fabsf(right[i]-expected)>0.001f) return 7;
     }
+
+    int audioResult=xaudio_device_probe(&c);
+    if(audioResult)return audioResult;
 
     // Check the real Win32 path adapter against the configured private roots.
     // A unique synthetic marker never overwrites a real save.

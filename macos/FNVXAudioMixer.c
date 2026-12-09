@@ -320,6 +320,12 @@ int xa2_voice_submit(int id, const float *pcm, unsigned frames, unsigned channel
                      unsigned loop_begin, unsigned loop_length,
                      unsigned loop_count, uint32_t context) {
     if (id < 0 || id >= MAX_XA2_VOICES) return -1;
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+    // Keep malformed sizes and channel counts out of the allocation path.
+    if (!pcm || !frames || channels < 1 || channels > XA2_MAX_CH ||
+        (uint64_t)frames * channels * sizeof(float) > 64ull * 1024 * 1024)
+        return -1;
+#endif
     if (channels < 1) channels = 1;
     if (channels > XA2_MAX_CH) channels = XA2_MAX_CH;
 
@@ -332,9 +338,9 @@ int xa2_voice_submit(int id, const float *pcm, unsigned frames, unsigned channel
     }
 
     unsigned p_begin = play_begin < frames ? play_begin : frames;
-    unsigned p_end = (play_length == 0 || p_begin + play_length > frames) ? frames : (p_begin + play_length);
+    unsigned p_end = (play_length == 0 || play_length > frames - p_begin) ? frames : (p_begin + play_length);
     unsigned l_begin = loop_begin < frames ? loop_begin : 0;
-    unsigned l_end = (loop_length == 0 || l_begin + loop_length > p_end) ? p_end : (l_begin + loop_length);
+    unsigned l_end = (loop_length == 0 || l_begin >= p_end || loop_length > p_end - l_begin) ? p_end : (l_begin + loop_length);
 
     pthread_mutex_lock(&xa2_lock);
     XA2Voice *v = &xa2_voices[id];
@@ -368,6 +374,7 @@ void xa2_voice_get_state(int id, uint32_t *out_context, uint32_t *out_queued, ui
         pthread_mutex_lock(&xa2_lock);
         XA2Voice *v = &xa2_voices[id];
         if (v->used) {
+#if !defined(FNV_STRICT_AUDIO_CLOCK)
             if (v->playing && v->count > 0 &&
                 (xa2_last_mix_ns == 0 || now - xa2_last_mix_ns > 80000000ULL)) {
                 uint64_t dt_ns = now > v->last_step_ns ? (now - v->last_step_ns) : 0;
@@ -376,6 +383,7 @@ void xa2_voice_get_state(int id, uint32_t *out_context, uint32_t *out_queued, ui
                 if (sim_frames > 0)
                     xa2_advance_voice_locked(v, sim_frames, 48000.0, NULL, NULL, now, 1.0f);
             }
+#endif
             if (v->count > 0)
                 ctx = v->q[v->head].context;
             queued = v->count;

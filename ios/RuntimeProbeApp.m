@@ -1,6 +1,7 @@
 // Standalone physical-device surface smoke test, not a game or renderer test.
 #import "FNVIOSSurface.h"
 #import "GameplayEnvironment.h"
+#import "FNVNativeMedia.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 extern int fnv_ios_runtime_probe(void);
 
@@ -41,7 +42,7 @@ extern int fnv_ios_runtime_probe(void);
         [self.status.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor]
     ]];
     fnv_ios_attach_surface(self.metalView);
-    self.status.text=@"Skyrim Native 0.4.0\nRuntime test only — original game not yet launchable";
+    self.status.text=@"Skyrim Native 0.5.0\nRuntime test only — original game not yet launchable";
     self.environment=[FNVGameplayEnvironment new];
     NSError *error=nil;
     self.environmentReady=[self.environment prepare:&error];
@@ -53,7 +54,7 @@ extern int fnv_ios_runtime_probe(void);
     [self.importButton setTitle:@"Import Data folder" forState:UIControlStateNormal];
     [self.importButton addTarget:self action:@selector(selectData) forControlEvents:UIControlEventTouchUpInside];
     self.testButton=[UIButton buttonWithType:UIButtonTypeSystem];
-    [self.testButton setTitle:@"Run engine + controls test" forState:UIControlStateNormal];
+    [self.testButton setTitle:@"Run engine + audio + controls test" forState:UIControlStateNormal];
     [self.testButton addTarget:self action:@selector(runProbe) forControlEvents:UIControlEventTouchUpInside];
     self.importButton.enabled=self.environmentReady;
     self.testButton.enabled=self.environmentReady;
@@ -97,7 +98,7 @@ extern int fnv_ios_runtime_probe(void);
     self.started = YES;
     self.importButton.hidden=YES;self.testButton.hidden=YES;
     self.controls.hidden=NO;[self.controls setInputActive:YES];
-    self.status.text=@"Synthetic engine test — move either stick or use a gamepad";
+    self.status.text=@"Synthetic engine test — brief quiet stereo tone, then move either stick or use a gamepad";
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
@@ -106,7 +107,7 @@ extern int fnv_ios_runtime_probe(void);
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self.controls setInputActive:NO];self.controls.hidden=YES;
                 self.status.text = result == 0
-                    ? @"PASS: recompiled fixture, Win32, heap, PCM, paths and 360 D3D9/Metal frames\nSynthetic engine probe — not Skyrim"
+                    ? @"PASS: recompiled fixture, XAudio2 PCM callback, paths and 360 D3D9/Metal frames\nSynthetic engine probe — not Skyrim"
                     : [NSString stringWithFormat:@"FAIL: engine probe stage %d", result];
             });
         }
@@ -126,12 +127,13 @@ extern int fnv_ios_runtime_probe(void);
 }
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     fnv_ios_set_active(YES);
+    fnv_media_active(1);
     SurfaceProbeController *c=(SurfaceProbeController *)self.window.rootViewController;
     if(!c.controls.hidden)[c.controls setInputActive:YES];
 }
 - (void)applicationWillResignActive:(UIApplication *)application {
     SurfaceProbeController *c=(SurfaceProbeController *)self.window.rootViewController;
-    [c.controls setInputActive:NO];fnv_ios_set_active(NO);
+    [c.controls setInputActive:NO];fnv_ios_set_active(NO);fnv_media_active(0);
 }
 @end
 

@@ -3,6 +3,12 @@
 #include <stddef.h>
 // Native playback only: no guest code is called from the audio render callback.
 int fnv_audio_start(void);
+// iPhone runtime diagnostics; counters measure the render callback, not audible output.
+#if defined(FNV_STRICT_AUDIO_CLOCK)
+void fnv_audio_stop(void);
+uint64_t fnv_audio_rendered_frames(void);
+uint64_t fnv_audio_nonzero_frames(void);
+#endif
 void fnv_media_active(int active);
 uint32_t fnv_audio_voice_create(uint32_t bytes,unsigned channels,unsigned rate,unsigned bits,unsigned format);
 uint32_t fnv_audio_voice_duplicate(uint32_t voice);

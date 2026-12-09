@@ -33,7 +33,7 @@ def main():
         generated=generate(pathlib.Path(work)/"fixture")
         for i,p in enumerate(SOURCES+sorted(generated.glob("*.c"))):
             obj=pathlib.Path(work)/f"{i}.o"
-            flags=["-O1","-DFNV_GAME_SKYRIM","-I",str(RT),"-I",str(H),"-I",str(M),"-I",str(I)]
+            flags=["-O1","-DFNV_GAME_SKYRIM","-DFNV_STRICT_AUDIO_CLOCK","-I",str(RT),"-I",str(H),"-I",str(M),"-I",str(I)]
             if p==H/"d3d9_metal.m":
                 flags+=["-DFNV_PROBE","-DFNV_IOS_RUNTIME_PROBE"]
             flags+=(["-fobjc-arc","-Wno-deprecated-declarations"] if p.suffix==".m" else ["-std=gnu11"])
