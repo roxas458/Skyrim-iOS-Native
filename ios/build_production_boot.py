@@ -14,6 +14,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import plistlib
+import zipfile
+from startup_integration import startup_plan, header as startup_header, adapt_app, self_test as startup_self_test
 
 from boot_fixture import write_header
 from build_runtime_probe import ROOT, RT, H, M, I, SOURCES
@@ -139,19 +142,23 @@ def self_test():
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--self-test",action="store_true")
+    p.add_argument("--startup-probe",action="store_true",help="Build private original-image preparation probe; not a playable game")
+    p.add_argument("--retain-probe-ipa",action="store_true",help="Retain diagnostic IPA only when authorized to store derived engine")
     for name in ("exe","generated","archive","compile-report","link-report","out"):
         p.add_argument("--"+name,type=pathlib.Path)
     p.add_argument("--authorized-inputs",action="store_true")
     a=p.parse_args()
     if a.self_test:
-        self_test();return 0
+        self_test();startup_self_test();return 0
     if platform.system()!="Darwin" or not a.authorized_inputs or not all((a.exe,a.generated,a.archive,a.compile_report,a.link_report,a.out)):
         p.error("Authorized private macOS build and all paths required")
+    if a.retain_probe_ipa and not a.startup_probe:
+        p.error("--retain-probe-ipa requires --startup-probe")
     out=a.out.resolve()
     if a.out.is_symlink() or not all(outside(out,x) for x in (ROOT,a.exe.resolve().parent,a.generated.resolve(),a.archive.resolve().parent,a.compile_report.resolve().parent,a.link_report.resolve().parent)):
         p.error("Output must be independent of repository and inputs")
     out.mkdir(parents=True,exist_ok=True)
-    report=dict(version="0.8.2",target=TARGET,production_executable_linked=False,
+    report=dict(version="0.8.3" if a.startup_probe else "0.8.2",target=TARGET,production_executable_linked=False,
                 original_game_executed=False,authentication_verified=False,
                 device_execution_verified=False,game_build_ready=False,ipa_created=False,
                 blockers=["supported_authentication_not_established","production_guest_mapping_not_verified",
@@ -172,6 +179,14 @@ def main():
         if not evidence_matches(comp,archive_digest,source_digest,entry,len(expected)) or not link_evidence_ok(link,len(expected)):
             raise ValueError("Prior compilation or linking evidence invalid")
         imports=import_items(pe)
+        plan=startup_plan(pe) if a.startup_probe else None
+        if plan:
+            callbacks=plan['tls']['callbacks']
+            report.update(startup_layout_validated=True,iat_slot_count=len(plan['iat_slots']),
+                          steam_import_count=plan['authentication_import_count'],tls_template_bytes=plan['tls']['size'],
+                          tls_zero_fill_bytes=plan['tls']['zero'],tls_callback_count=len(callbacks),
+                          missing_tls_callback_symbols=sum('_g_'+format(v,'x') not in expected for v in callbacks),
+                          native_mapping_executed=False,authentication_provider_available=False)
         report.update(archive_provenance_verified=True,previous_link_verified=True,
                       native_dispatch_entries=len(expected),tls_directory_present=bool(pe.directory(9)[0]),
                       delay_import_directory_present=bool(pe.directory(13)[0]),static_and_delay_import_count=len(imports))
@@ -184,7 +199,9 @@ def main():
             # and the probe controller are not linked or invoked.
             write_header(work/"BootFixture.h")
             (work/"ProductionInventory.h").write_text(inventory_header(entry,len(expected),imports))
-            app=work/"ProductionApp.m";app.write_text(APP)
+            if plan:
+                (work/"StartupInventory.h").write_text(startup_header(plan))
+            app=work/"ProductionApp.m";app.write_text(adapt_app(APP) if plan else APP)
             sources=[s for s in SOURCES if s.name not in ("RuntimeProbe.c","RuntimeProbeApp.m")]+[app]
             objects=[]
             with (out/"production-link.log").open("wb") as log:
@@ -212,14 +229,32 @@ def main():
             if sha(a.archive)!=archive_digest:
                 raise ValueError("Archive changed during linking")
             report.update(production_executable_linked=True,executable_bytes=binary.stat().st_size)
-            # Executable stays ephemeral; no signing, packaging or publication.
+            if a.retain_probe_ipa:
+                info=plistlib.loads((I/"RuntimeProbe-Info.plist").read_bytes())
+                info.update(CFBundleExecutable="SkyrimNativeStartupProbe",
+                            CFBundleIdentifier="org.skyrimnative.startupprobe",
+                            CFBundleName="Skyrim Startup Probe",
+                            CFBundleDisplayName="Skyrim Startup Probe",
+                            CFBundleShortVersionString="0.8.3",CFBundleVersion="12")
+                ipa=out/"SkyrimNative-StartupProbe.ipa"
+                temporary=out/"SkyrimNative-StartupProbe.tmp"
+                prefix="Payload/SkyrimNativeStartupProbe.app/"
+                try:
+                    with zipfile.ZipFile(temporary,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3,allowZip64=True) as z:
+                        z.write(binary,prefix+"SkyrimNativeStartupProbe")
+                        z.writestr(prefix+"Info.plist",plistlib.dumps(info))
+                    temporary.replace(ipa)
+                finally:
+                    temporary.unlink(missing_ok=True)
+                report.update(ipa_created=True,ipa_kind="private_startup_diagnostics_not_game",ipa_sha256=sha(ipa),ipa_bytes=ipa.stat().st_size)
+            # The executable is never run by CI; no original game files are packaged.
     except (ValueError,OSError,subprocess.SubprocessError) as e:
         report["error"]=str(e)
         print("Production build failed; see private diagnostic log.",file=sys.stderr)
     finally:
         write_json(out/"production-boot-report.json",report)
         print(json.dumps(report,indent=2))
-    return 0 if report["production_executable_linked"] else 1
+    return 0 if report["production_executable_linked"] and not report.get("error") and (not a.retain_probe_ipa or report["ipa_created"]) else 1
 
 if __name__=="__main__":
     sys.exit(main())
