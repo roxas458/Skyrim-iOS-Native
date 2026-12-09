@@ -6,6 +6,8 @@
 #include "FNVDisplay.h"
 #include "FNVLSFG.h"
 #include "FNVPad.h"
+#include "BootDiagnostics.h"
+extern uint32_t fnv_ios_map_boot_fixture(void);
 extern void fnv_wait_active(void);
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -116,12 +118,21 @@ done:
 }
 
 int fnv_ios_runtime_probe(void) {
+    fnv_ios_boot_stage("reserve_guest_memory");
     MEM=fnv_reserve_guest();
     if (MEM==MAP_FAILED) { MEM=NULL; return 1; }
+    fnv_ios_boot_stage("map_synthetic_pe_and_bind_imports");
+    uint32_t bootEntry=fnv_ios_map_boot_fixture();
+    if(!bootEntry)return 18;
+    fnv_ios_boot_stage("initialize_guest_thread");
     CPU c={0};
     host_thread_init(&c,1u<<20);
     uint32_t v=0;
-    if (!invoke(&c,0x00401000u,(uint32_t[]){19,23},2,&v)||v!=42) return 2;
+    fnv_ios_boot_stage("dispatch_recompiled_entry");
+    if (!invoke(&c,bootEntry,(uint32_t[]){19,23},2,&v)||v!=42) return 2;
+    fnv_ios_boot_stage("call_bound_win32_import");
+    if(!invoke(&c,G32(0x402050u),NULL,0,&v)||v!=(uint32_t)getpid())return 19;
+    fnv_ios_boot_stage("verify_recompiled_arithmetic");
     uint32_t seed=0x9e3779b9u;
     for (unsigned i=0;i<256;i++) {
         seed=1664525u*seed+1013904223u;
@@ -130,6 +141,7 @@ int fnv_ios_runtime_probe(void) {
         uint32_t b=seed;
         if (!invoke(&c,0x00401000u,(uint32_t[]){a,b},2,&v)||v!=a+b) return 2;
     }
+    fnv_ios_boot_stage("win32_and_heap");
     uint32_t pid=import_address("kernel32.dll","GetCurrentProcessId");
     if (!call(&c,pid,NULL,0,&v)||v!=(uint32_t)getpid()) return 3;
     uint32_t set=import_address("kernel32.dll","SetLastError");
@@ -141,6 +153,7 @@ int fnv_ios_runtime_probe(void) {
     P32(buffer,0xabcdef01u);
     if (G32(buffer)!=0xabcdef01u) return 5;
     gfree(buffer);
+    fnv_ios_boot_stage("directsound_pcm");
     uint32_t voice=fnv_audio_voice_create(8,1,48000,16,1);
     if (!voice) return 6;
     int16_t pcm[4]={8192,-8192,4096,-4096};
@@ -156,11 +169,13 @@ int fnv_ios_runtime_probe(void) {
             fabsf(right[i]-expected)>0.001f) return 7;
     }
 
+    fnv_ios_boot_stage("xaudio2_output");
     int audioResult=xaudio_device_probe(&c);
     if(audioResult)return audioResult;
 
     // Check the real Win32 path adapter against the configured private roots.
     // A unique synthetic marker never overwrites a real save.
+    fnv_ios_boot_stage("save_path_roundtrip");
     const char *root=getenv("SKYRIM_ROOT"),*saves=getenv("FNV_SAVES_DIR");
     if(!root||!saves)return 13;
     char data[1024],save[1024],expected[1024],leaf[100],win[256];
@@ -179,6 +194,7 @@ int fnv_ios_runtime_probe(void) {
     int readOK=marker&&fread(check,1,5,marker)==5&&!memcmp(check,"probe",5);
     if(marker)fclose(marker);
     if(unlink(save)!=0||!readOK)return 13;
+    fnv_ios_boot_stage("d3d9_device_create");
     fnv_graphics_configure(FNV_UPSCALER_BILINEAR,0);
     fnv_display_configure(960,540);
     fnv_lsfg_set_mode(0);
@@ -190,6 +206,7 @@ int fnv_ios_runtime_probe(void) {
         v||!G32(out)) return 9;
     uint32_t dev=G32(out);
     uint32_t xinput=import_address("xinput1_3.dll","XInputGetState"),pad=gmalloc(16);
+    fnv_ios_boot_stage("metal_present_and_input");
     for (unsigned i=0;i<360;i++) {
         if(!call(&c,xinput,(uint32_t[]){0,pad},2,&v))return 14;
         FNVPadState state={0};

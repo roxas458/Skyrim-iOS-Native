@@ -41,3 +41,17 @@ Two virtual sticks and basic buttons feed the actual XInput shim; physical exten
 The 0.4.0 workflow 48287936814 completed successfully; physical iPhone execution was not established. The new build selects a strict iOS audio clock and a native AVAudioSession/AVAudioEngine source node. The real render callback measures total and non-silent stereo frames using atomic counters. The app forwards foreground/background state to the media adapter. Session interruptions and route changes are handled, including pausing when headphones are removed. A failed master-voice start, unsupported format, or failed buffer submission is no longer silently reported as success on the strict iOS path. PCM buffer sizes are bounded and queue arithmetic is checked.
 
 The public probe creates the real XAudio2 COM engine and mastering/source voices, submits a quiet half-second synthetic stereo tone, waits for actual callback consumption and nonzero frames, then releases the voices and stops output. Native macOS ARM64 regression tests exercise the same queue and strict clock without hardware. The test does not verify audible sound or device routing; these require a physical iPhone. The earlier DirectSound mixer test is retained. The xWMA/ADPCM FFmpeg decoder, Vorbis, Bink assets and full game audio compatibility are not enabled/validated by this update; unsupported compressed XAudio2 formats return an error rather than fake playback. No original Skyrim data or generated game code is shipped. The original executable/authentication blocker is unchanged.
+
+
+# 0.6.0 — Original Game Boot preparation
+
+The 0.5.0 run 48290047680 passed compilation/link and ARM64 mixer regression. This release adds a strictly synthetic boot path to the existing host: a compile-time independent PE32 image containing the already tested arithmetic fixture and one kernel32 import. The existing byte mapper and import binder map this image into guest memory; the runtime checks the mapped sentinel, calls the bound IAT thunk and dispatches the generated native entry. This path cannot accept an external executable. It is not a hardened untrusted executable loader or an original game boot. Stages are persisted atomically in Documents/BootDiagnostics.json, including the last attempted stage and the final diagnostic result.
+
+On Windows, optionally review your own authorized installed copy (never execute an unknown download):
+
+```bat
+py -3 ios/recompile_engine.py review --exe C:\SkyrimTest\TESV.exe
+py -3 ios/boot_preflight.py --exe C:\SkyrimTest\TESV.exe --data C:\SkyrimImport\Data
+```
+
+The optional resource preflight checks presence and minimal TES4/BSA headers for a subset of base assets and DLC masters; it is not content verification or full archive validation. Exact original build identity, compatible authorized authentication and actual game linking remain explicit blockers even when static metadata passes. No original executable or derived sources are included in CI or the IPA. Device boot diagnostics and original game gameplay remain unverified.

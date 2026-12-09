@@ -1,4 +1,4 @@
-name: iOS Native Engine 0.5.0
+name: iOS Native Engine 0.6.0
 on:
   workflow_dispatch:
   push:
@@ -30,6 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 ios/test_recompile_engine.py | tee ios-logs/engine-review-test.log
+          python3 ios/test_boot_preflight.py | tee ios-logs/boot-preflight-test.log
           python3 ios/recompile_fixture.py --out "$RUNNER_TEMP/emitter-fixture" 2>&1 | tee ios-logs/recompiler.log
           GEN="$RUNNER_TEMP/emitter-fixture/generated"
           xcrun clang -arch arm64 -std=gnu11 -O2 -I upstream/recomp \
@@ -56,7 +57,7 @@ jobs:
           xcrun vtool -show-build "$APP/SkyrimNativeRuntimeProbe" | tee ios-logs/runtime-platform.log
           grep -Eq 'platform[[:space:]]+IOS$' ios-logs/runtime-platform.log
           xcrun nm -gU "$APP/SkyrimNativeRuntimeProbe" > ios-logs/runtime-symbols.log
-          for sym in host_run_guest rt_call host_find_shim d3d_backend_present fnv_audio_mix fnv_ios_runtime_probe; do
+          for sym in host_run_guest rt_call host_find_shim d3d_backend_present fnv_audio_mix fnv_ios_runtime_probe fnv_ios_map_boot_fixture fnv_ios_boot_finish; do
             grep -q "_$sym"'$' ios-logs/runtime-symbols.log
           done
           (cd "$RUNNER_TEMP/RuntimePayload"; zip -qr "$GITHUB_WORKSPACE/SkyrimNative-RuntimeProbe.ipa" Payload)

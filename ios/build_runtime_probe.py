@@ -5,6 +5,7 @@ import pathlib
 import subprocess
 import tempfile
 from recompile_fixture import generate
+from boot_fixture import write_header
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RT=ROOT/"upstream/recomp"
@@ -19,7 +20,7 @@ SOURCES=[RT/"rt_dispatch.c",*(p for p in sorted(H.glob("*.c")) if p.name not in 
          *(M/p for p in ("FNVDisplay.c","FNVPad.c","FNVNativeMedia.m",
               "FNVNativeVideo.m","FNVXAudioMixer.c","FNVAudioMixer.c",
               "FNVAppleFG.m","FNVLSFG.m")),
-         I/"FNVIOSSurface.m",I/"GameplayEnvironment.m",I/"RuntimeProbe.c",I/"RuntimeProbeApp.m"]
+         I/"FNVIOSSurface.m",I/"GameplayEnvironment.m",I/"BootDiagnostics.m",I/"RuntimeProbe.c",I/"RuntimeProbeApp.m"]
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -31,9 +32,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="native-runtime-") as work:
         objects=[]
         generated=generate(pathlib.Path(work)/"fixture")
+        write_header(pathlib.Path(work)/"BootFixture.h")
         for i,p in enumerate(SOURCES+sorted(generated.glob("*.c"))):
             obj=pathlib.Path(work)/f"{i}.o"
-            flags=["-O1","-DFNV_GAME_SKYRIM","-DFNV_STRICT_AUDIO_CLOCK","-I",str(RT),"-I",str(H),"-I",str(M),"-I",str(I)]
+            flags=["-O1","-DFNV_GAME_SKYRIM","-DFNV_STRICT_AUDIO_CLOCK","-DFNV_IOS_BOOT_PROBE","-I",work,"-I",str(RT),"-I",str(H),"-I",str(M),"-I",str(I)]
             if p==H/"d3d9_metal.m":
                 flags+=["-DFNV_PROBE","-DFNV_IOS_RUNTIME_PROBE"]
             flags+=(["-fobjc-arc","-Wno-deprecated-declarations"] if p.suffix==".m" else ["-std=gnu11"])
