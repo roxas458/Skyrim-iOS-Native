@@ -1,0 +1,54 @@
+name: iOS native engine foundation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ios/**
+      - upstream/recomp/**
+      - .github/workflows/ios-native.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile Skyrim engine components for iPhone OS
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          mkdir -p ios-logs
+          python3 ios/check_engine.py --logs ios-logs
+      - name: Link UIKit Metal surface probe (not a game)
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          APP="$RUNNER_TEMP/Payload/SkyrimNativeSurfaceProbe.app"
+          mkdir -p "$APP"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 \
+            -isysroot "$SDK" -fobjc-arc -O2 -I macos -I ios \
+            ios/FNVIOSSurface.m ios/MetalSurfaceProbe.m \
+            -framework UIKit -framework Foundation -framework QuartzCore \
+            -framework Metal -framework CoreGraphics \
+            -o "$APP/SkyrimNativeSurfaceProbe" 2>&1 | tee ios-logs/surface-link.log
+          cp ios/SurfaceProbe-Info.plist "$APP/Info.plist"
+          plutil -lint "$APP/Info.plist"
+          xcrun lipo "$APP/SkyrimNativeSurfaceProbe" -verify_arch arm64
+          xcrun vtool -show-build "$APP/SkyrimNativeSurfaceProbe" | tee ios-logs/surface-platform.log
+          grep -Eq 'platform[[:space:]]+IOS$' ios-logs/surface-platform.log
+          (cd "$RUNNER_TEMP"; zip -qr "$GITHUB_WORKSPACE/SkyrimNative-SurfaceProbe.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimNative-SurfaceProbe
+          path: SkyrimNative-SurfaceProbe.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-native-logs
+          path: ios-logs/
+          if-no-files-found: warn

@@ -12,6 +12,7 @@
 #import "FNVAppleFG.h"
 #import "FNVLSFG.h"
 #import <Metal/Metal.h>
+#import <TargetConditionals.h>
 #import <MetalFX/MetalFX.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <ImageIO/ImageIO.h>
@@ -75,6 +76,16 @@ static uint32_t active_occ_idx; // 1-based index into hqueries, 0 = none
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
 static CAMetalLayer *layer;
+
+// iOS presents through CoreAnimation's display cadence; the macOS-only
+// displaySyncEnabled switch is not available on iPhone/iPad.
+static BOOL fnv_layer_display_sync(CAMetalLayer *surface) {
+#if TARGET_OS_IOS && !TARGET_OS_MACCATALYST
+    return surface != nil;
+#else
+    return surface != nil && surface.displaySyncEnabled;
+#endif
+}
 
 static id<MTLCommandBuffer> cmd;
 static id<MTLRenderCommandEncoder> enc;
@@ -2575,7 +2586,7 @@ static void d3d_backend_present_impl(D3DState *s) {
             extern int fnv_display_max_fps(void) __attribute__((weak));
             int max_fps = fnv_display_max_fps ? fnv_display_max_fps() : (getenv("FNV_NOVSYNC") ? 0 : 60);
             int ref_hz = fnv_display_refresh(); if (ref_hz < 60) ref_hz = 60;
-            if (layer && layer.displaySyncEnabled) {
+            if (layer && fnv_layer_display_sync(layer)) {
                 // With VSync enabled, CoreAnimation already spaces consecutive drawables by 1 refresh
                 // (e.g. 16.67 ms at 60 Hz -> 30 real + 30 generated = 60 FPS). Using afterMinimumDuration
                 // near 1/ref_hz can overshoot a VSync boundary and lock into 3 VSyncs (40 FPS on 60 Hz).
@@ -2615,7 +2626,7 @@ static void d3d_backend_present_impl(D3DState *s) {
                     if (fg.realTex) lsfg_real_tex = fg.realTex;
                 } else if (fg.status == FNVAppleFGReal && fg.realTex) {
                     blit(fg.realTex, drawable.texture, 0, 0, 1);
-                    if (layer && layer.displaySyncEnabled) {
+                    if (layer && fnv_layer_display_sync(layer)) {
                         double ref_slot = 1.0 / (double)ref_hz;
                         ref_slot -= fmin(0.0007, ref_slot * 0.07);
                         double real_dur = (second_min_dur > 0.0)
@@ -2646,7 +2657,7 @@ static void d3d_backend_present_impl(D3DState *s) {
             if (drawable) {
                 extern int fnv_display_max_fps(void) __attribute__((weak));
                 int max_fps = fnv_display_max_fps ? fnv_display_max_fps() : (getenv("FNV_NOVSYNC") ? 0 : 60);
-                if (layer && layer.displaySyncEnabled && max_fps > 0 && fnv_display_refresh() > max_fps + 2) {
+                if (layer && fnv_layer_display_sync(layer) && max_fps > 0 && fnv_display_refresh() > max_fps + 2) {
                     [cmd presentDrawable:drawable afterMinimumDuration:1.0 / ((double)max_fps + 0.5)];
                 } else {
                     [cmd presentDrawable:drawable];
@@ -2751,13 +2762,13 @@ void d3d_backend_present(D3DState *s) {
         // the 2 drawables per real frame to ref_hz/2 real FPS (e.g. 30 real -> 60 output on 60 Hz).
         // Only apply software pacing when VSync is off or capping below the panel refresh rate.
         int ref_hz = fnv_display_refresh(); if (ref_hz < 60) ref_hz = 60;
-        if (max_fps > 0 && (!layer || !layer.displaySyncEnabled || max_fps < ref_hz - 2)) {
+        if (max_fps > 0 && (!layer || !fnv_layer_display_sync(layer) || max_fps < ref_hz - 2)) {
             int div = (fnv_lsfg_mode() == 4) ? 4 : 2;
             pace_fps(max_fps / div > 0 ? max_fps / div : (div == 4 ? 15 : 30));
         }
     } else {
         // Avoid software sleep fighting hardware VSync on panels matching target FPS; pace only when headless/non-vsync.
-        if (max_fps > 0 && (!layer || !layer.displaySyncEnabled)) pace_fps(max_fps);
+        if (max_fps > 0 && (!layer || !fnv_layer_display_sync(layer))) pace_fps(max_fps);
     }
     host_pump_events();
 }
