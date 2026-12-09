@@ -219,3 +219,17 @@ Supported Steam authentication, production loader, runtime validation
 and physical device testing remain blockers. No playable IPA is made,
 no original code is uploaded and no authentication is substituted.
 Public CI only tests independent fixtures and the readiness logic.
+
+## Private GitHub-hosted macOS environment
+
+The manual workflow .github/workflows/private-macos-sdk.yml runs only in
+the private repository roxas458/Skyrim-iOS-Private-Build. Create that
+repository separately, copy the workflow, confirm Actions allowance and
+billing settings, then manually dispatch it. It is a five-minute capped
+SDK smoke test only and never accepts original or generated game inputs.
+The public repository cannot execute this job. GitHub-hosted macOS
+runners are temporary, not an interactive Mac desktop. Original or
+derived game files must not be uploaded unless you have the appropriate
+rights and authorization to use them in that environment; a private
+repository is not a grant of such rights. No paid resources or
+authentication substitutes are configured.

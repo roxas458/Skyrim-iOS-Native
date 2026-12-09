@@ -1,0 +1,27 @@
+name: Private macOS Apple SDK check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sdk:
+    if: ${{ github.event.repository.private == true && github.repository == 'roxas458/Skyrim-iOS-Private-Build' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    steps:
+      - name: Verify Apple SDK and ARM64 iPhoneOS target
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          printf '%s\n' 'int sdk_probe(void) { return 42; }' > "$WORK/probe.c"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -isysroot "$SDK" -c "$WORK/probe.c" -o "$WORK/probe.o"
+          xcrun lipo "$WORK/probe.o" -verify_arch arm64
+          xcrun vtool -show-build "$WORK/probe.o" | tee "$WORK/platform.txt"
+          grep -Eq 'platform[[:space:]]+IOS$' "$WORK/platform.txt"
+          echo 'PASS: Apple SDK can compile ARM64 iPhoneOS objects. No game inputs used.'
