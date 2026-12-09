@@ -104,19 +104,57 @@ def header(plan):
 NATIVE = r'''
 #import <CommonCrypto/CommonDigest.h>
 #import "FNVGuestMemory.h"
-#include "NativeImportBinding.h"
+#include "RuntimeEntryPreparation.h"
 #include "StartupInventory.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/stat.h>
 
+// Check the local base resource headers without reading or uploading assets.
+static NSArray<NSString *> *missingBaseResources(NSURL *gameRoot) {
+    NSURL *folder=[gameRoot URLByAppendingPathComponent:@"Data" isDirectory:YES];
+    NSArray *required=@[@"skyrim.esm",@"update.esm",@"skyrim - meshes.bsa",
+        @"skyrim - textures.bsa",@"skyrim - interface.bsa",@"skyrim - sounds.bsa"];
+    NSMutableDictionary *files=[NSMutableDictionary new];
+    NSMutableSet *duplicates=[NSMutableSet new];
+    struct stat directory;
+    if(!lstat(folder.fileSystemRepresentation,&directory)&&S_ISDIR(directory.st_mode)){
+        for(NSURL *url in [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder
+            includingPropertiesForKeys:nil options:0 error:nil]){
+            NSString *key=url.lastPathComponent.lowercaseString;
+            if(![required containsObject:key])continue;
+            if(files[key])[duplicates addObject:key];
+            else files[key]=url;
+        }
+    }
+    NSMutableArray *bad=[NSMutableArray new];
+    for(NSString *key in required){
+        NSURL *url=files[key];
+        struct stat st;
+        if(!url||[duplicates containsObject:key]||lstat(url.fileSystemRepresentation,&st)||
+            !S_ISREG(st.st_mode)||st.st_size<12){[bad addObject:key];continue;}
+        FILE *stream=fopen(url.fileSystemRepresentation,"rb");
+        unsigned char h[12]={0};
+        size_t got=stream?fread(h,1,sizeof h,stream):0;
+        if(stream)fclose(stream);
+        BOOL ok=got==sizeof h&&([key hasSuffix:@".esm"]?
+            !memcmp(h,"TES4",4):(!memcmp(h,"BSA\0",4)&&h[4]==104&&!h[5]&&!h[6]&&!h[7]));
+        if(!ok)[bad addObject:key];
+    }
+    return bad;
+}
+
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.5",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.8.6",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
         @"steam_import_count":@(STARTUP_AUTH_IMPORT_COUNT),
-        @"delay_import_present":@(STARTUP_DELAY_IMPORT!=0)} mutableCopy];
+        @"delay_import_present":@(STARTUP_DELAY_IMPORT!=0),
+        @"runtime_import_tests_passed":@NO,@"entry_stack_prepared":@NO} mutableCopy];
+    NSArray *missing=missingBaseResources(gameRoot);
+    r[@"missing_or_invalid_base_resources"]=missing;
+    r[@"base_resource_headers_passed"]=@(missing.count==0);
     NSURL *exe=[gameRoot URLByAppendingPathComponent:@"TESV.exe"];
     struct stat st;
     if(lstat(exe.fileSystemRepresentation,&st)||!S_ISREG(st.st_mode)||st.st_size!=STARTUP_FILE_SIZE) {
@@ -194,7 +232,15 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     if(!binding.verified){
         r[@"error"]=@"Native import binding validation failed";return r;
     }
-    r[@"error"]=@"Non-Steam IAT prepared. Original entry remains blocked pending supported authentication and runtime checks.";
+    RuntimeEntryResult runtime=runtime_prepare_entry(startup_slots,
+        sizeof startup_slots/sizeof startup_slots[0]-1,&cpu,PRODUCTION_ENTRY);
+    r[@"entry_symbol_present"]=@(runtime.entry_present!=0);
+    r[@"entry_stack_prepared"]=@(runtime.stack_prepared!=0);
+    r[@"runtime_import_tests"]=@(runtime.tested);
+    r[@"runtime_import_tests_successful"]=@(runtime.passed);
+    r[@"runtime_import_tests_failed"]=@(runtime.failed);
+    r[@"runtime_import_tests_passed"]=@(runtime.tested>0&&runtime.tested==runtime.passed&&!runtime.failed);
+    r[@"error"]=@"Original entry not called: supported authentication and full runtime compatibility required.";
     // Do not invoke original entry or TLS callbacks; no authentication bypass.
     return r;
 }
@@ -204,12 +250,12 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.5')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.8.6')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
     UIButton *prepare=[UIButton buttonWithType:UIButtonTypeSystem];
-    [prepare setTitle:@"Bind native imports (diagnostics)" forState:UIControlStateNormal];
+    [prepare setTitle:@"Validate runtime (diagnostics)" forState:UIControlStateNormal];
     prepare.translatesAutoresizingMaskIntoConstraints=NO;
     [prepare addTarget:self action:@selector(prepareEngine:) forControlEvents:UIControlEventTouchUpInside];
     prepare.enabled=paths&&dispatchOK;
@@ -229,15 +275,18 @@ def adapt_app(app):
         NSDictionary *result=prepareOriginalImage(self.environment.gameRoot);
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
-        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"ImportBindingDiagnostics.json"] options:NSDataWritingAtomic error:nil];
+        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"RuntimeCompatibilityDiagnostics.json"] options:NSDataWritingAtomic error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\n%@\n%@",
+            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData headers: %@\n%@\n%@",
                 [result[@"image_mapped"] boolValue]?@"YES":@"NO",
                 [result[@"thread_prepared"] boolValue]?@"YES":@"NO",
                 [result[@"tls_template_verified"] boolValue]?@"YES":@"NO",
                 [result[@"nonsteam_iat_bound"] boolValue]?@"YES":@"NO",result[@"nonsteam_iat_bound_count"]?:@0,
+                result[@"runtime_import_tests_successful"]?:@0,result[@"runtime_import_tests"]?:@0,
+                [result[@"entry_stack_prepared"] boolValue]?@"YES":@"NO",
+                [result[@"base_resource_headers_passed"] boolValue]?@"YES":@"MISSING / INVALID",
                 result[@"error"]?:@"Game launch blocked",
-                saved?@"ImportBindingDiagnostics.json saved":@"Diagnostic write failed"];
+                saved?@"RuntimeCompatibilityDiagnostics.json saved":@"Diagnostic write failed"];
             if(!MEM)button.enabled=YES;
         });
     });
