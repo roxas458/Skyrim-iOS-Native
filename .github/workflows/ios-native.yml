@@ -1,4 +1,4 @@
-name: iOS Native Engine 0.7.5
+name: iOS Native Engine 0.8.0 Preparation
 on:
   workflow_dispatch:
     inputs:
@@ -44,6 +44,7 @@ jobs:
           python3 ios/test_boot_preflight.py | tee ios-logs/boot-preflight-test.log
           python3 ios/test_engine_validation.py | tee ios-logs/engine-dependency-test.log
           python3 ios/test_dependency_audit.py 2>&1 | tee ios-logs/import-audit-test.log
+          python3 ios/test_prepare_first_boot.py 2>&1 | tee ios-logs/first-boot-readiness-test.log
           python3 ios/recompile_fixture.py --out "$RUNNER_TEMP/emitter-fixture" 2>&1 | tee ios-logs/recompiler.log
           GEN="$RUNNER_TEMP/emitter-fixture/generated"
           xcrun clang -arch "$HOST_ARCH" -std=gnu11 -O2 -I upstream/recomp \

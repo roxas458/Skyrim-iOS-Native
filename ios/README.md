@@ -201,3 +201,21 @@ no Steam shim is treated as evidence of authentication. No executable or
 DLL is executed or modified. The Linux symbol census now lists undefined
 native symbol names separately. The iOS build still requires a private
 authorized Apple SDK environment and actual original engine compilation.
+
+## 0.8.0 — First Game Boot preparation (not a game boot)
+
+The original Windows static translation and ARM64 Linux object are not
+an iPhone build. The new private orchestrator combines the existing
+authorized-input/reference check, generated inventory, dependency audit,
+resource checks, Apple SDK detection, iOS compilation and strict link
+diagnostic in one command. Use --check-only for a Windows preflight.
+On a private authorized Mac, omit --check-only; keep the original inputs
+and output outside the public repository. Run
+`python3 ios/prepare_first_boot.py --help` for parameters.
+It produces first-boot-report.json plus the private compilation/link
+reports. Successful compile and link do not establish original execution.
+The existing probe configuration is not a production game loader.
+Supported Steam authentication, production loader, runtime validation
+and physical device testing remain blockers. No playable IPA is made,
+no original code is uploaded and no authentication is substituted.
+Public CI only tests independent fixtures and the readiness logic.
