@@ -354,7 +354,12 @@ int host_vm_reserve_fixed(uint32_t lo, uint32_t hi) {
     return ok;
 }
 static void VirtualAlloc_locked(CPU *c);
+#ifdef FNV_IOS_BOOT_PROBE
+#include "entry_probe_vm.h"
+SHIM(VirtualAlloc_) { uint32_t r=pvm_alloc(ARG(c,0),ARG(c,1),ARG(c,2),ARG(c,3),&last_error);RET(c,r,4); }
+#else
 SHIM(VirtualAlloc_) { pthread_mutex_lock(&va_lk); VirtualAlloc_locked(c); pthread_mutex_unlock(&va_lk); }
+#endif
 static void VirtualAlloc_locked(CPU *c) {
     uint32_t a = ARG(c, 0), n = ARG(c, 1), type = ARG(c, 2);
     if(!n || (uint64_t)a+n>0x100000000ull || !(type&0x3000)){last_error=87;RET(c,0,4);return;}
@@ -378,9 +383,13 @@ static void VirtualAlloc_locked(CPU *c) {
     RET(c, lo, 4);
 }
 SHIM(VirtualFree_) {
+#ifdef FNV_IOS_BOOT_PROBE
+    uint32_t r=pvm_free(ARG(c,0),ARG(c,1),ARG(c,2),&last_error);RET(c,r,3);
+#else
     uint32_t a = ARG(c, 0), n = ARG(c, 1), type = ARG(c, 2);
     if ((type & 0x4000) && a && n && (uint64_t)a + n <= 0x100000000ull) memset(MEM + a, 0, n);
     RET(c, 1, 3);
+#endif
 }
 SHIM(VirtualQuery_) { RET(c, 0, 3); }
 
