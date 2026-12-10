@@ -26,6 +26,33 @@ static _Thread_local jmp_buf *trap_jb;
 static _Thread_local int trap_code;
 static _Thread_local uint32_t trap_addr;
 static _Thread_local CPU *import_cpu;
+#ifdef FNV_IOS_BOOT_PROBE
+// Diagnostic guard: the first real entry dispatch is permitted, then stop
+// at the next indirect dispatch or host import. Never simulate authentication.
+static _Thread_local int entry_probe_active, entry_probe_initial;
+static _Thread_local uint32_t entry_probe_expected;
+int host_entry_probe_boundary(CPU *c,uint32_t addr) {
+    if(!entry_probe_active)return 0;
+    if(entry_probe_initial&&addr==entry_probe_expected){
+        entry_probe_initial=0;return 0;
+    }
+    rt_trap(c, 90, addr);
+    return 1;
+}
+int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
+    if(!c||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
+    jmp_buf jb;
+    jmp_buf *saved=trap_jb;
+    CPU *saved_import=import_cpu;
+    trap_jb=&jb;entry_probe_active=1;entry_probe_initial=1;entry_probe_expected=entry;
+    int status;
+    if(setjmp(jb)){status=trap_code;*stop_address=trap_addr;}
+    else {rt_call(c,entry);status=0;*stop_address=0;}
+    entry_probe_active=0;entry_probe_initial=0;entry_probe_expected=0;
+    trap_jb=saved;import_cpu=saved_import;
+    return status;
+}
+#endif
 void host_heap_fault(const char *why,uint32_t address,uint32_t expected,uint32_t actual){
     (void)why;(void)expected;(void)actual;
     CPU *c=import_cpu;
@@ -91,6 +118,9 @@ static void bind_imports(uint32_t base) {
 
 // called by rt_call for addresses in the thunk range
 void rt_import_call(CPU *c, uint32_t addr) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(entry_probe_active)rt_trap(c,90,addr);
+#endif
     int i = (int)((addr - IMPORT_THUNK_BASE) / 4);
     if (i < 0 || i >= host_import_count) rt_trap(c, TRAP_NOFN, addr);
     HostImport *hi = &host_imports[i];
