@@ -1,11 +1,41 @@
 #include "entry_probe_policy.h"
 #include <assert.h>
 #include <stdio.h>
+#include <sys/mman.h>
+#include "entry_probe_heap.h"
+// Compile the actual guest allocator into the standalone regression binary.
+#include "../upstream/recomp/host/gheap.c"
 uint8_t *MEM;
 HostImport host_imports[MAX_IMPORTS];
 int host_import_count;
 static void dummy(CPU *c){(void)c;}
 static int permitted(CPU *c,unsigned i){return entry_probe_import_permitted(c,IMPORT_THUNK_BASE+4*i,256,768);}
+static void test_heap(void){
+    uint8_t *guest=mmap(NULL,1ull<<32,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
+    assert(guest!=MAP_FAILED);MEM=guest;
+    uint32_t err=0,h=ph_create(0,4096,65536,&err),other=ph_create(0,0,0,&err);
+    assert(h&&other&&h!=other&&h!=PH_PROCESS);
+    assert(!ph_create(0,8192,4096,&err)&&err==87);
+    assert(!ph_create(0x40000,0,0,&err)&&err==87);
+    uint32_t p=ph_alloc(h,PH_ZERO,24,&err);assert(p&&ph_size(h,0,p,&err)==24);
+    for(unsigned i=0;i<24;i++){assert(MEM[p+i]==0);MEM[p+i]=0x5a;}
+    assert(!ph_free(other,0,p,&err)&&err==87);
+    assert(!ph_free(h,0,p+1,&err)&&err==87);
+    assert(ph_size(other,0,p,&err)==UINT32_MAX);
+    assert(!ph_alloc(h,0,65536,&err)&&err==8);
+    assert(!ph_realloc(h,PH_IN_PLACE,p,128,&err)&&err==8);
+    assert(ph_size(h,0,p,&err)==24);
+    uint32_t q=ph_realloc(h,PH_ZERO,p,128,&err);assert(q&&ph_size(h,0,q,&err)==128);
+    for(unsigned i=0;i<24;i++)assert(MEM[q+i]==0x5a);
+    for(unsigned i=24;i<128;i++)assert(MEM[q+i]==0);
+    assert(ph_free(h,0,q,&err));assert(!ph_free(h,0,q,&err)&&err==87);
+    assert(ph_alloc(h,0,8,&err));assert(ph_destroy(h,&err));
+    assert(!ph_alloc(h,0,8,&err)&&err==87);
+    assert(!ph_destroy(PH_PROCESS,&err)&&err==87);
+    assert(!ph_alloc(other,0,PH_MAX_BLOCK+1,&err)&&err==8);
+    assert(ph_destroy(other,&err));assert(ph_live==0);
+    assert(!munmap(guest,1ull<<32));MEM=NULL;
+}
 int main(void){
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
@@ -47,6 +77,7 @@ int main(void){
     assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+1,256,768));
     SETREG(&cpu,R_ESP,764);assert(permitted(&cpu,0));assert(!permitted(&cpu,2));assert(!permitted(&cpu,5));
     SETREG(&cpu,R_ESP,0xfffffffcu);assert(!permitted(&cpu,0));
-    puts("PASS: startup info, CRT queries, exact stack bounds and protected dispatch rejection");
+    test_heap();
+    puts("PASS: CRT stack bounds, protected dispatch rejection and real guest heap regression");
     return 0;
 }
