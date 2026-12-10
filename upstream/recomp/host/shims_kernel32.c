@@ -68,7 +68,10 @@ void host_init_args(int argc, char **argv) {
 static pthread_mutex_t tls_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t tls_used[TLS_SLOTS];
 #ifdef FNV_IOS_BOOT_PROBE
-static uint8_t fls_owned[TLS_SLOTS];
+static uint8_t fls_owned[TLS_SLOTS],fls_releasing[TLS_SLOTS];
+static uint32_t fls_callbacks[TLS_SLOTS];
+extern int host_entry_probe_callback_allowed(uint32_t);
+extern void host_entry_probe_fls_callback(CPU *,uint32_t,uint32_t);
 #endif
 static uint32_t *tls_tebs;
 static size_t tls_nteb, tls_cap;
@@ -464,11 +467,12 @@ SHIM(TlsSetValue_) {
 }
 SHIM(FlsAlloc_) {
 #ifdef FNV_IOS_BOOT_PROBE
-    if(ARG(c,0)){last_error=87;RET(c,UINT32_MAX,1);return;}
+    uint32_t callback=ARG(c,0);
+    if(callback&&!host_entry_probe_callback_allowed(callback)){last_error=87;RET(c,UINT32_MAX,1);return;}
 #endif
     uint32_t r = tls_take_slot();
 #ifdef FNV_IOS_BOOT_PROBE
-    if(r<TLS_SLOTS)fls_owned[r]=1;
+    if(r<TLS_SLOTS){fls_owned[r]=1;fls_callbacks[r]=callback;fls_releasing[r]=0;}
 #endif
     if (r == 0xFFFFFFFFu) { last_error = 8; fprintf(stderr, "[tls] FlsAlloc: all %d slots in use\n", TLS_SLOTS); }
     RET(c, r, 1);
@@ -476,8 +480,14 @@ SHIM(FlsAlloc_) {
 SHIM(FlsFree_) {
     uint32_t i=ARG(c,0);
 #ifdef FNV_IOS_BOOT_PROBE
-    if(i>=TLS_SLOTS||!fls_owned[i]){last_error=87;RET(c,0,1);return;}
-    fls_owned[i]=0;
+    if(i>=TLS_SLOTS||!fls_owned[i]||fls_releasing[i]){last_error=87;RET(c,0,1);return;}
+    uint32_t slot=REG(c,272)+0xE10+4*i,value=G32(slot),callback=fls_callbacks[i];
+    fls_releasing[i]=1;
+    P32(slot,0);
+    // Single-fiber startup only. A nonzero value is cleaned up through the
+    // real original callback, still under the existing bounded import policy.
+    if(callback&&value)host_entry_probe_fls_callback(c,callback,value);
+    P32(slot,0);fls_callbacks[i]=0;fls_releasing[i]=0;fls_owned[i]=0;
 #endif
     uint32_t ok = tls_release_slot(i);
     if (!ok) last_error = 87;
