@@ -1,10 +1,11 @@
 #pragma once
 #include "host.h"
 #include <strings.h>
+#include "entry_probe_version.h"
 
 // Bounded CRT startup observation. No license, module-loading, file,
 // graphics or network functions. Unknown calls stop.
-#define ENTRY_PROBE_MAX_IMPORTS 128u
+#define ENTRY_PROBE_MAX_IMPORTS 512u
 #define ENTRY_PROBE_STARTUPINFO_SIZE 68u
 #define ENTRY_PROBE_KERNEL32 0xFD000000u
 static uint32_t probe_image_lo;
@@ -34,7 +35,7 @@ static int entry_probe_stack_out(uint32_t p,uint64_t n,uint32_t bottom,uint32_t 
     return p&&n&&p>=bottom&&(uint64_t)p+n<=top&&
         !((uint64_t)p+n>sp&&p<(uint64_t)sp+frame);
 }
-enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16 };
+enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16, PROBE_VERSION_A=17, PROBE_VERSION_W=18 };
 static int entry_probe_name_kind(const char *name){
     if(!name||!*name)return -1;
     if(!strcmp(name,"GetCurrentProcessId")||!strcmp(name,"GetCurrentThreadId")||
@@ -64,6 +65,8 @@ static int entry_probe_name_kind(const char *name){
     if(!strcmp(name,"GetModuleFileNameW"))return PROBE_FILENAME_W;
     if(!strcmp(name,"GetSystemDirectoryW"))return PROBE_SYSDIR;
     if(!strcmp(name,"GetCPInfo"))return PROBE_CPINFO;
+    if(!strcmp(name,"GetVersionExA"))return PROBE_VERSION_A;
+    if(!strcmp(name,"GetVersionExW"))return PROBE_VERSION_W;
     if(!strcmp(name,"HeapCreate")||!strcmp(name,"HeapAlloc")||
        !strcmp(name,"HeapFree")||!strcmp(name,"HeapSize"))return PROBE_THREE_ARGS;
     if(!strcmp(name,"HeapReAlloc"))return PROBE_FOUR_ARGS;
@@ -111,6 +114,12 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
            !entry_probe_string(G32(sp+8),0,bottom,top,name,sizeof name))return 0;
         int k=entry_probe_name_kind(name);
         return k>=0&&k!=PROBE_PROC;
+    }
+    if(kind==PROBE_VERSION_A||kind==PROBE_VERSION_W){
+        uint32_t p=G32(sp+4);
+        if(!entry_probe_stack_out(p,4,bottom,top,sp,frame))return 0;
+        uint32_t n=G32(p);
+        return probe_version_size_valid(n,kind==PROBE_VERSION_W)&&entry_probe_stack_out(p,n,bottom,top,sp,frame);
     }
     if(kind==PROBE_VM_ALLOC)return !G32(sp+4)&&G32(sp+8)>0&&G32(sp+8)<=8u*1024u*1024u&&G32(sp+12)==0x3000u&&G32(sp+16)==4u;
     if(kind==PROBE_VM_FREE)return G32(sp+4)&&!G32(sp+8)&&G32(sp+12)==0x8000u;
