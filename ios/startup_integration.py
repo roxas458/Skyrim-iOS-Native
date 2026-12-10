@@ -108,6 +108,10 @@ NATIVE = r'''
 #include "GameResourceIntegration.h"
 extern int host_probe_original_entry(CPU *,uint32_t,uint32_t *);
 extern unsigned host_entry_probe_trace(uint32_t *,unsigned);
+extern unsigned host_entry_probe_returns(uint32_t *,unsigned);
+extern unsigned host_entry_probe_native_count(void);
+extern const char *host_entry_probe_stop_reason(void);
+extern void host_entry_probe_image(uint32_t,uint32_t);
 static NSDictionary *entryImportDescription(uint32_t addr){
     if(addr>=IMPORT_THUNK_BASE && !((addr-IMPORT_THUNK_BASE)%4u)){
         unsigned index=(addr-IMPORT_THUNK_BASE)/4u;
@@ -158,7 +162,7 @@ static NSArray<NSString *> *missingBaseResources(NSURL *gameRoot) {
 }
 
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.3-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.4-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -212,6 +216,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         memcpy(tls,guest+STARTUP_TLS_START,STARTUP_TLS_SIZE);
     }
     MEM=guest;host_image_base=STARTUP_IMAGE_BASE;
+    host_entry_probe_image(STARTUP_IMAGE_BASE,STARTUP_IMAGE_SIZE);
     r[@"image_mapped"]=@YES;
     host_tls_template=tls;host_tls_template_size=STARTUP_TLS_SIZE;
     host_tls_block_size=STARTUP_TLS_SIZE+STARTUP_TLS_ZERO;
@@ -280,7 +285,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.3-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.9.4-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -297,7 +302,24 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 uint32_t trace[128]={0};
                 unsigned count=host_entry_probe_trace(trace,128);
                 NSMutableArray *completed=[NSMutableArray arrayWithCapacity:count];
-                for(unsigned i=0;i<count;i++)[completed addObject:entryImportDescription(trace[i])];
+                uint32_t returns[128]={0};
+                unsigned returned=host_entry_probe_returns(returns,128);
+                for(unsigned i=0;i<count;i++){
+                    NSMutableDictionary *call=[entryImportDescription(trace[i]) mutableCopy];
+                    if(i<returned)call[@"return_eax"]=@(returns[i]);
+                    [completed addObject:call];
+                }
+                r[@"entry_native_dispatch_count"]=@(host_entry_probe_native_count());
+                r[@"entry_stop_reason"]=@(host_entry_probe_stop_reason());
+                uint32_t stopSp=REG(&scratch,R_ESP);
+                if(code==90 && stopSp>=G32(teb+8) && (uint64_t)stopSp+4u<=G32(teb+4)){
+                    NSMutableArray *arguments=[NSMutableArray array];
+                    for(unsigned i=0;i<4;i++){
+                        if((uint64_t)stopSp+8u+4u*i>G32(teb+4))break;
+                        [arguments addObject:@(G32(stopSp+4u+4u*i))];
+                    }
+                    r[@"entry_stop_stack_words"]=arguments;
+                }
                 r[@"entry_imports_completed"]=completed;
                 r[@"entry_imports_completed_count"]=@(count);
                 r[@"entry_import_limit"]=@128;
@@ -323,7 +345,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.3-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.4-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
