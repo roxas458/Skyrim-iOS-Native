@@ -124,6 +124,7 @@ NATIVE = r'''
 #include "MenuArchiveProbe.h"
 extern int host_probe_original_entry(CPU *,uint32_t,uint32_t *);
 extern unsigned host_entry_probe_trace(uint32_t *,unsigned);
+extern int host_entry_probe_static_import_supported(const char *,const char *);
 extern unsigned host_entry_probe_returns(uint32_t *,unsigned);
 extern unsigned host_entry_probe_native_count(void);
 extern const char *host_entry_probe_stop_reason(void);
@@ -304,6 +305,20 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     r[@"tls_callbacks"]=@(STARTUP_CALLBACK_COUNT);
     r[@"missing_tls_callbacks"]=@(missingCallbacks);
     r[@"missing_nonsteam_import_registrations"]=@(missingImports);
+    // Inventory all static imports up front instead of mistaking the first
+    // stopped import for the only remaining compatibility task.
+    NSMutableArray *pendingImports=[NSMutableArray new];
+    unsigned admitted=0;
+    for(unsigned i=0;startup_slots[i].address;i++){
+        const NativeImportSlot *slot=&startup_slots[i];
+        if(!strncasecmp(slot->dll,"steam_api",9))continue;
+        if(host_entry_probe_static_import_supported(slot->dll,slot->name))admitted++;
+        else [pendingImports addObject:@{@"dll":@(slot->dll),@"name":@(slot->name),
+                  @"registered":@(host_find_shim(slot->dll,slot->name)!=NULL)}];
+    }
+    r[@"startup_static_import_coverage"]=@{@"allowed_by_policy":@(admitted),
+        @"outside_probe_policy":@(pendingImports.count),@"pending_imports":pendingImports,
+        @"scope":@"static import inventory; not a claim of runtime correctness"};
     r[@"steam_iat_slots_unmodified"]=@(steamSlots);
     r[@"iat_bound"]=@NO;
     r[@"nonsteam_iat_bound"]=@NO;
