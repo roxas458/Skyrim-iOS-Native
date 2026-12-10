@@ -60,8 +60,17 @@ static void test_pointer(void){
         assert(probe_encode_pointer(0,cookie)!=0);
     }
 }
+static void test_version(void){
+    unsigned char bytes[286];memset(bytes,0xa5,sizeof bytes);
+    assert(probe_version_fill(bytes+1,284,1));
+    assert(bytes[0]==0xa5&&bytes[285]==0xa5);
+    assert(bytes[1+4]==5&&bytes[1+8]==1&&bytes[1+20]=='S'&&bytes[1+21]==0);
+    assert(bytes[1+276]==2&&bytes[1+282]==1);
+    assert(!probe_version_fill(bytes+1,283,1));
+    assert(probe_version_fill(bytes+1,156,0)&&bytes[1+21]=='e');
+}
 int main(void){
-    test_pointer();
+    test_pointer();test_version();
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
     const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
@@ -69,7 +78,7 @@ int main(void){
         "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA",
         "GetModuleHandleA","GetModuleHandleW","GetModuleFileNameA","GetModuleFileNameW",
         "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree",
-        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree"};
+        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -98,7 +107,11 @@ int main(void){
     for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
     for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
     for(unsigned i=22;i<=23;i++)assert(!permitted(&cpu,i));
-    assert(!permitted(&cpu,41));
+    assert(!permitted(&cpu,43));
+    P32(516,256);P32(256,148);assert(permitted(&cpu,41));
+    P32(256,276);assert(!permitted(&cpu,42)); /* overlaps active frame */
+    P32(516,530);P32(530,276);assert(!permitted(&cpu,42));
+    P32(516,232);assert(!permitted(&cpu,41));
     entry_probe_set_image(32,128);
     memcpy(bytes+32,"kernel32.dll",13);
     for(unsigned i=0;i<13;i++)bytes[64+i*2]=(uint8_t)"kernel32.dll"[i];
