@@ -187,7 +187,11 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
     }
     if(kind==PROBE_VM_ALLOC)return !G32(sp+4)&&G32(sp+8)>0&&G32(sp+8)<=8u*1024u*1024u&&G32(sp+12)==0x3000u&&G32(sp+16)==4u;
     if(kind==PROBE_VM_FREE)return G32(sp+4)&&!G32(sp+8)&&G32(sp+12)==0x8000u;
-    if(kind==PROBE_FLS_ALLOC)return G32(sp+4)==0; // callback lifecycle not implemented yet
+    if(kind==PROBE_FLS_ALLOC){
+        uint32_t cb=G32(sp+4);
+        // The host resolver must additionally prove that this address has a native body.
+        return !cb||(probe_image_lo&&cb>=probe_image_lo&&(uint64_t)cb<probe_image_hi);
+    }
     if(kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W){
         uint32_t h=G32(sp+4),p=G32(sp+8),n=G32(sp+12);
         return probe_image_lo&&(!h||h==probe_image_lo)&&n<=32768u&&
