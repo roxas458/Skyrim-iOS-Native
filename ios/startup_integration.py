@@ -107,6 +107,17 @@ NATIVE = r'''
 #include "RuntimeEntryPreparation.h"
 #include "GameResourceIntegration.h"
 extern int host_probe_original_entry(CPU *,uint32_t,uint32_t *);
+extern unsigned host_entry_probe_trace(uint32_t *,unsigned);
+static NSDictionary *entryImportDescription(uint32_t addr){
+    if(addr>=IMPORT_THUNK_BASE && !((addr-IMPORT_THUNK_BASE)%4u)){
+        unsigned index=(addr-IMPORT_THUNK_BASE)/4u;
+        if(index<(unsigned)host_import_count && index<MAX_IMPORTS){
+            HostImport *h=&host_imports[index];
+            return @{@"address":@(addr),@"index":@(index),@"dll":@(h->dll),@"name":@(h->name)};
+        }
+    }
+    return @{@"address":@(addr),@"kind":@"unresolved_or_nonimport_dispatch"};
+}
 #include "StartupInventory.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -147,7 +158,7 @@ static NSArray<NSString *> *missingBaseResources(NSURL *gameRoot) {
 }
 
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.0-probe1",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.1-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -268,8 +279,8 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         uint32_t teb=REG(&cpu,272);
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
-            NSURL *journal=[docs URLByAppendingPathComponent:@"FirstEntryProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.0-probe1",@"stage":@"entry_probe_pending",
+            NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
+            NSDictionary *pending=@{@"version":@"0.9.1-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -283,11 +294,18 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 P32(sp-4,saved);
                 r[@"entry_probe_status"]=@(code);
                 r[@"entry_probe_stop_address"]=@(stop);
+                uint32_t trace[32]={0};
+                unsigned count=host_entry_probe_trace(trace,32);
+                NSMutableArray *completed=[NSMutableArray arrayWithCapacity:count];
+                for(unsigned i=0;i<count;i++)[completed addObject:entryImportDescription(trace[i])];
+                r[@"entry_imports_completed"]=completed;
+                r[@"entry_imports_completed_count"]=@(count);
+                if(code==90)r[@"entry_stop_target"]=entryImportDescription(stop);
                 r[@"entry_probe_boundary_reached"]=@(code==90);
                 r[@"original_entry_called"]=@(code>=0);
                 r[@"original_game_executed"]=@NO;
                 r[@"game_build_ready"]=@NO;
-                r[@"error"]=code==90?@"Original entry probe stopped at dispatch boundary; no authentication bypass.":
+                r[@"error"]=code==90?@"Original startup probe stopped at an unapproved dispatch or limit.":
                     @"Original entry probe ended; no game launch verified.";
                 NSData *final=[NSJSONSerialization dataWithJSONObject:r options:NSJSONWritingPrettyPrinted error:nil];
                 if(final)[final writeToURL:journal options:NSDataWritingAtomic error:nil];
@@ -304,12 +322,12 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.0-probe1')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.1-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
     UIButton *prepare=[UIButton buttonWithType:UIButtonTypeSystem];
-    [prepare setTitle:@"Test original entry (stop at dispatch)" forState:UIControlStateNormal];
+    [prepare setTitle:@"Test original runtime startup" forState:UIControlStateNormal];
     prepare.translatesAutoresizingMaskIntoConstraints=NO;
     [prepare addTarget:self action:@selector(prepareEngine:) forControlEvents:UIControlEventTouchUpInside];
     prepare.enabled=paths&&dispatchOK;
@@ -324,14 +342,14 @@ def adapt_app(app):
     app=app.replace(anchor,r'''
 - (void)prepareEngine:(UIButton *)button {
     button.enabled=NO;
-    self.status.text=@"Preparing guarded original entry test.";
+    self.status.text=@"Preparing guarded runtime startup test.";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
         NSDictionary *result=prepareOriginalImage(self.environment.gameRoot);
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
-        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"FirstEntryDiagnostics.json"] options:NSDataWritingAtomic error:nil];
+        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"EngineRuntimeDiagnostics.json"] options:NSDataWritingAtomic error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData VFS: %@ / %@\nEntry preparation: %@\n%@\n%@",
+            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData VFS: %@ / %@\nEntry preparation: %@\nStartup imports: %@\nStop: %@\n%@\n%@",
                 [result[@"image_mapped"] boolValue]?@"YES":@"NO",
                 [result[@"thread_prepared"] boolValue]?@"YES":@"NO",
                 [result[@"tls_template_verified"] boolValue]?@"YES":@"NO",
@@ -340,8 +358,10 @@ def adapt_app(app):
                 [result[@"entry_stack_prepared"] boolValue]?@"YES":@"NO",
                 result[@"runtime_resources_readable"]?:@0,result[@"runtime_resource_count"]?:@0,
                 [result[@"entry_preparation_passed"] boolValue]?@"YES":@"INCOMPLETE",
+                result[@"entry_imports_completed_count"]?:@0,
+                result[@"entry_stop_target"][@"name"]?:@"none / unresolved",
                 result[@"error"]?:@"Game launch blocked",
-                saved?@"FirstEntryDiagnostics.json saved":@"Diagnostic write failed"];
+                saved?@"EngineRuntimeDiagnostics.json saved":@"Diagnostic write failed"];
             if(!MEM)button.enabled=YES;
         });
     });
