@@ -5,6 +5,7 @@
 #include "entry_probe_heap.h"
 #include "entry_probe_vm.h"
 #include "entry_probe_pointer.h"
+#include "entry_probe_sync.h"
 // Compile the actual guest allocator into the standalone regression binary.
 #include "../upstream/recomp/host/gheap.c"
 uint8_t *MEM;
@@ -69,8 +70,17 @@ static void test_version(void){
     assert(!probe_version_fill(bytes+1,283,1));
     assert(probe_version_fill(bytes+1,156,0)&&bytes[1+21]=='e');
 }
+static void test_sync(void){
+    ProbeCSState s={0};
+    assert(!probe_cs_enter(&s,100));assert(probe_cs_init(&s,100));
+    assert(!probe_cs_init(&s,100));assert(probe_cs_enter(&s,100));assert(probe_cs_enter(&s,100));
+    assert(!probe_cs_delete(&s,100));assert(probe_cs_leave(&s,100));assert(probe_cs_leave(&s,100));
+    assert(!probe_cs_leave(&s,100));assert(probe_cs_delete(&s,100));assert(!probe_cs_enter(&s,100));
+    unsigned char out[38];memset(out,0xaa,sizeof out);probe_system_info(out+1);
+    assert(out[0]==0xaa&&out[37]==0xaa&&out[6]==16&&out[21]==1);
+}
 int main(void){
-    test_pointer();test_version();
+    test_pointer();test_version();test_sync();
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
     const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
@@ -78,7 +88,7 @@ int main(void){
         "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA",
         "GetModuleHandleA","GetModuleHandleW","GetModuleFileNameA","GetModuleFileNameW",
         "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree",
-        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW"};
+        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW","GetSystemInfo","InitializeCriticalSection","InitializeCriticalSectionEx","InterlockedCompareExchange"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -107,7 +117,17 @@ int main(void){
     for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
     for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
     for(unsigned i=22;i<=23;i++)assert(!permitted(&cpu,i));
-    assert(!permitted(&cpu,43));
+    assert(!permitted(&cpu,47));
+    P32(516,600);assert(permitted(&cpu,43));assert(permitted(&cpu,44));
+    P32(524,1);assert(!permitted(&cpu,45));P32(524,0);assert(permitted(&cpu,45));
+    assert(permitted(&cpu,46));
+    P32(516,601);assert(!permitted(&cpu,46));
+    entry_probe_set_image(32,128);assert(entry_probe_add_writable(48,80));assert(entry_probe_add_writable(84,128));
+    P32(516,48);assert(permitted(&cpu,44));
+    P32(516,64);assert(!permitted(&cpu,44)); /* crosses excluded region */
+    P32(516,80);assert(!permitted(&cpu,46));
+    P32(516,84);assert(permitted(&cpu,46));
+    entry_probe_set_image(0,0);
     P32(516,256);P32(256,148);assert(permitted(&cpu,41));
     P32(256,276);assert(!permitted(&cpu,42)); /* overlaps active frame */
     P32(516,530);P32(530,276);assert(!permitted(&cpu,42));
