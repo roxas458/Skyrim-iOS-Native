@@ -203,7 +203,7 @@ static NSDictionary *metalStartupCheck(void){
         @"gpu_buffer_roundtrip":@(ok),@"original_game_renderer_verified":@NO};
 }
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.9-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.10.0-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -312,6 +312,15 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     if(!threadOK||!tlsOK||missingCallbacks||missingImports||STARTUP_DELAY_IMPORT){
         r[@"error"]=@"Startup preparation incomplete; no imports changed";return r;
     }
+    uint32_t protectedBefore[STARTUP_AUTH_IMPORT_COUNT+1]={0};
+    unsigned protectedSaved=0;
+    for(unsigned i=0;startup_slots[i].address;i++){
+        if(!strncasecmp(startup_slots[i].dll,"steam_api",9)){
+            if(protectedSaved>=STARTUP_AUTH_IMPORT_COUNT){r[@"error"]=@"Protected import inventory mismatch";return r;}
+            protectedBefore[protectedSaved++]=G32(startup_slots[i].address);
+        }
+    }
+    if(protectedSaved!=STARTUP_AUTH_IMPORT_COUNT){r[@"error"]=@"Protected import count mismatch";return r;}
     NativeBindingResult binding=native_bind_imports(startup_slots,
         sizeof startup_slots/sizeof startup_slots[0]-1,
         STARTUP_IMAGE_BASE,STARTUP_IMAGE_SIZE);
@@ -341,7 +350,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.9-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.10.0-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -353,6 +362,16 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 r[@"entry_probe_attempted"]=@YES;
                 int code=host_probe_original_entry(&scratch,PRODUCTION_ENTRY,&stop);
                 P32(sp-4,saved);
+                unsigned checked=0,unchanged=0;
+                for(unsigned i=0;startup_slots[i].address;i++){
+                    if(!strncasecmp(startup_slots[i].dll,"steam_api",9)){
+                        if(checked<protectedSaved&&G32(startup_slots[i].address)==protectedBefore[checked])unchanged++;
+                        checked++;
+                    }
+                }
+                r[@"protected_iat_post_entry_checked"]=@(checked);
+                r[@"protected_iat_post_entry_unchanged"]=@(unchanged);
+                r[@"protected_iat_post_entry_preserved"]=@(checked==protectedSaved&&unchanged==checked);
                 r[@"entry_probe_status"]=@(code);
                 r[@"entry_probe_stop_address"]=@(stop);
                 uint32_t trace[512]={0};
@@ -388,7 +407,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 r[@"original_entry_called"]=@(code>=0);
                 r[@"original_game_executed"]=@NO;
                 r[@"game_build_ready"]=@NO;
-                r[@"error"]=code==90?@"Original startup probe stopped at an unapproved dispatch or limit.":
+                r[@"error"]=![r[@"protected_iat_post_entry_preserved"] boolValue]?@"Protected import integrity check failed; launch blocked":code==90?@"Original startup probe stopped at an unapproved dispatch or limit.":
                     @"Original entry probe ended; no game launch verified.";
                 NSData *final=[NSJSONSerialization dataWithJSONObject:r options:NSJSONWritingPrettyPrinted error:nil];
                 if(final)[final writeToURL:journal options:NSDataWritingAtomic error:nil];
@@ -405,7 +424,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.9-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.10.0-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
@@ -434,15 +453,16 @@ def adapt_app(app):
         BOOL saved=docs&&data&&[data writeToURL:report options:NSDataWritingAtomic error:nil];
         // Preserve the original execution report before entering the independent GPU test.
         if(saved&&MEM&&[result[@"entry_preparation_passed"] boolValue]&&
+           [result[@"protected_iat_post_entry_preserved"] boolValue]&&
            [result[@"metal_preflight"][@"gpu_buffer_roundtrip"] boolValue]){
             NSURL *graphicsURL=[docs URLByAppendingPathComponent:@"GraphicsDiagnostics.json"];
-            NSDictionary *pending=@{@"version":@"0.9.9",@"state":@"running",
+            NSDictionary *pending=@{@"version":@"0.10.0",@"state":@"running",
                 @"original_game_renderer_verified":@NO,@"synthetic_bridge_test":@YES};
             NSData *journal=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(journal&&[journal writeToURL:graphicsURL options:NSDataWritingAtomic error:nil]){
                 unsigned frames=0,pixels=0;
                 int rc=fnv_startup_graphics_probe(&frames,&pixels);
-                NSDictionary *graphics=@{@"version":@"0.9.9",@"state":rc==0?@"passed":@"failed",
+                NSDictionary *graphics=@{@"version":@"0.10.0",@"state":rc==0?@"passed":@"failed",
                     @"result":@(rc),@"completed_frames":@(frames),@"verified_pixels":@(pixels),
                     @"expected_frames":@3,@"synthetic_bridge_test":@YES,
                     @"original_game_renderer_verified":@NO};
