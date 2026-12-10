@@ -331,11 +331,11 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 P32(sp-4,saved);
                 r[@"entry_probe_status"]=@(code);
                 r[@"entry_probe_stop_address"]=@(stop);
-                uint32_t trace[128]={0};
-                unsigned count=host_entry_probe_trace(trace,128);
+                uint32_t trace[512]={0};
+                unsigned count=host_entry_probe_trace(trace,512);
                 NSMutableArray *completed=[NSMutableArray arrayWithCapacity:count];
-                uint32_t returns[128]={0};
-                unsigned returned=host_entry_probe_returns(returns,128);
+                uint32_t returns[512]={0};
+                unsigned returned=host_entry_probe_returns(returns,512);
                 for(unsigned i=0;i<count;i++){
                     NSMutableDictionary *call=[entryImportDescription(trace[i]) mutableCopy];
                     if(i<returned)call[@"return_eax"]=@(returns[i]);
@@ -358,7 +358,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 }
                 r[@"entry_imports_completed"]=completed;
                 r[@"entry_imports_completed_count"]=@(count);
-                r[@"entry_import_limit"]=@128;
+                r[@"entry_import_limit"]=@512;
                 if(code==90)r[@"entry_stop_target"]=entryImportDescription(stop);
                 r[@"entry_probe_boundary_reached"]=@(code==90);
                 r[@"original_entry_called"]=@(code>=0);
