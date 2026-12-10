@@ -2,10 +2,13 @@
 #include "GameResourceIntegration.h"
 #include <stdint.h>
 #include <strings.h>
+#include <zlib.h>
 
 typedef struct {
     unsigned folders,files,swf_files,main_menu;
     int index_valid;
+    unsigned menu_payload_valid,menu_swf_version,menu_uncompressed_bytes;
+    unsigned menu_payload_checked;
 } MenuArchiveProbe;
 static uint32_t menu_u32(const unsigned char *p){
     return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
@@ -13,8 +16,50 @@ static uint32_t menu_u32(const unsigned char *p){
 static int menu_read(int fd,uint64_t limit,uint64_t off,void *out,size_t n){
     return off<=limit&&n<=limit-off&&pread(fd,out,n,(off_t)off)==(ssize_t)n;
 }
-// Skyrim LE BSA v104: inspect the directory and filename tables, not the
-// copyrighted payload. No extraction, execution or modification of assets.
+// Inspect locally owned menu bytes without exporting or modifying them.
+#define MENU_MAX_BYTES (32u*1024u*1024u)
+static int menu_swf_header(const unsigned char *p,size_t n,MenuArchiveProbe *r){
+    if(n<8||memcmp(p+1,"WS",2)||p[3]==0||p[3]>50)return 0;
+    uint32_t declared=menu_u32(p+4);
+    if(declared<8||declared>MENU_MAX_BYTES)return 0;
+    if(p[0]=='F'){
+        if(n!=declared)return 0;
+    }else if(p[0]=='C'){
+        if(p[3]<6||declared==8)return 0;
+        unsigned char *out=malloc(declared-8u);if(!out)return 0;
+        uLongf got=declared-8u;
+        int ok=uncompress(out,&got,p+8,(uLong)(n-8))==Z_OK&&got==declared-8u;
+        free(out);if(!ok)return 0;
+    }else return 0;
+    r->menu_swf_version=p[3];r->menu_uncompressed_bytes=declared;return 1;
+}
+static void menu_check_payload(int fd,uint64_t length,uint32_t at,uint32_t raw,uint32_t flags,MenuArchiveProbe *r){
+    uint32_t n=raw&0x3fffffffu;
+    r->menu_payload_checked=1;
+    if(!n||n>MENU_MAX_BYTES)return;
+    unsigned char *stored=malloc(n),*decoded=NULL;
+    if(!stored)return;
+    if(!menu_read(fd,length,at,stored,n))goto done;
+    unsigned char *p=stored;size_t size=n;
+    // v104 optional embedded filename prefix.
+    if(flags&0x100u){
+        size_t skip=1u+p[0];if(skip>=size)goto done;
+        p+=skip;size-=skip;
+    }
+    if(((flags&4u)!=0)^((raw&0x40000000u)!=0)){
+        if(size<5)goto done;
+        uint32_t decoded_size=menu_u32(p);
+        if(!decoded_size||decoded_size>MENU_MAX_BYTES)goto done;
+        decoded=malloc(decoded_size);if(!decoded)goto done;
+        uLongf got=decoded_size;
+        if(uncompress(decoded,&got,p+4,(uLong)(size-4))!=Z_OK||got!=decoded_size)goto done;
+        p=decoded;size=decoded_size;
+    }
+    r->menu_payload_valid=menu_swf_header(p,size,r);
+done:
+    free(decoded);free(stored);
+}
+// Skyrim LE BSA v104: check directory, filenames and a bounded main menu entry.
 static MenuArchiveProbe menu_archive_probe_fd(int fd){
     MenuArchiveProbe r={0};
     struct stat st;unsigned char h[36];
@@ -29,7 +74,8 @@ static MenuArchiveProbe menu_archive_probe_fd(int fd){
     uint64_t names_start=cursor+folders+(uint64_t)folder_names+16ull*files;
     if(names_start>length||file_names>length-names_start)return r;
     unsigned char *is_interface=calloc(files,1),*names=malloc(file_names);
-    if(!is_interface||!names)goto done;
+    uint32_t *positions=calloc(files,sizeof *positions),*sizes=calloc(files,sizeof *sizes);
+    if(!is_interface||!names||!positions||!sizes)goto done;
     uint32_t ordinal=0;uint64_t seen_names=0;
     for(uint32_t f=0;f<folders;f++){
         unsigned char rec[16],n=0,folder[256];
@@ -45,26 +91,28 @@ static MenuArchiveProbe menu_archive_probe_fd(int fd){
             if(!menu_read(fd,names_start,cursor,file,16))goto done;
             uint32_t size=menu_u32(file+8)&0x3fffffffu,at=menu_u32(file+12);
             if(at<names_start+file_names||at>length||size>length-at)goto done;
+            positions[ordinal]=at;sizes[ordinal]=menu_u32(file+8);
             is_interface[ordinal++]=(unsigned char)interface_folder;
             cursor+=16;
         }
     }
     if(ordinal!=files||seen_names!=folder_names||cursor!=names_start||
        !menu_read(fd,length,names_start,names,file_names))goto done;
-    size_t pos=0;unsigned swfs=0,main_menu=0;
+    size_t pos=0;unsigned swfs=0,main_menu=0,menu_index=0;
     for(uint32_t i=0;i<files;i++){
         if(pos>=file_names)goto done;
         const unsigned char *p=names+pos,*end=memchr(p,0,file_names-pos);
         if(!end||end==p)goto done;
         size_t n=(size_t)(end-p);
         if(n>=4&&!strcasecmp((const char *)p+n-4,".swf"))swfs++;
-        if(is_interface[i]&&!strcasecmp((const char *)p,"mainmenu.swf"))main_menu++;
+        if(is_interface[i]&&!strcasecmp((const char *)p,"mainmenu.swf")){main_menu++;menu_index=i;}
         pos+=n+1;
     }
     if(pos!=file_names)goto done;
-    r=(MenuArchiveProbe){folders,files,swfs,main_menu,1};
+    r=(MenuArchiveProbe){.folders=folders,.files=files,.swf_files=swfs,.main_menu=main_menu,.index_valid=1};
+    if(main_menu==1)menu_check_payload(fd,length,positions[menu_index],sizes[menu_index],flags,&r);
 done:
-    free(is_interface);free(names);return r;
+    free(is_interface);free(names);free(positions);free(sizes);return r;
 }
 static MenuArchiveProbe menu_archive_probe(const char *root){
     MenuArchiveProbe invalid={0};
