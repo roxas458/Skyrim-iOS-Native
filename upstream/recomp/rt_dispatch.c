@@ -859,7 +859,13 @@ static void rt_skyrim_default_heap_patch(CPU *c) {
 }
 #endif
 
+#ifdef FNV_IOS_BOOT_PROBE
+extern int host_entry_probe_boundary(CPU *,uint32_t);
+#endif
 void rt_call(CPU *c, uint32_t a) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_boundary(c,a))return;
+#endif
     if (__builtin_expect(fme_macbeth_is_hostfn(a), 0)) { fme_macbeth_hostfn_call(c, a); return; }
 #ifdef FNV_GAME_SKYRIM
     if (__builtin_expect(a == 0x00a4de80u, 0)) rt_skyrim_default_heap_patch(c);
