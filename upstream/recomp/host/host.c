@@ -31,6 +31,7 @@ static _Thread_local CPU *import_cpu;
 // at the next indirect dispatch or host import. Never simulate authentication.
 static _Thread_local int entry_probe_active, entry_probe_initial;
 static _Thread_local uint32_t entry_probe_expected;
+extern int rt_has_fn(uint32_t);
 int host_entry_probe_boundary(CPU *c,uint32_t addr) {
     if(!entry_probe_active)return 0;
     if(entry_probe_initial&&addr==entry_probe_expected){
@@ -44,12 +45,14 @@ int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
     jmp_buf jb;
     jmp_buf *saved=trap_jb;
     CPU *saved_import=import_cpu;
+    int64_t saved_budget=rt_budget;
+    rt_budget=100000;
     trap_jb=&jb;entry_probe_active=1;entry_probe_initial=1;entry_probe_expected=entry;
     int status;
     if(setjmp(jb)){status=trap_code;*stop_address=trap_addr;}
     else {rt_call(c,entry);status=0;*stop_address=0;}
     entry_probe_active=0;entry_probe_initial=0;entry_probe_expected=0;
-    trap_jb=saved;import_cpu=saved_import;
+    trap_jb=saved;import_cpu=saved_import;rt_budget=saved_budget;
     return status;
 }
 #endif
