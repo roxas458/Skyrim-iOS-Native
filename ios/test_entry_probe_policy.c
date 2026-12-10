@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <sys/mman.h>
 #include "entry_probe_heap.h"
+#include "entry_probe_vm.h"
 // Compile the actual guest allocator into the standalone regression binary.
 #include "../upstream/recomp/host/gheap.c"
 uint8_t *MEM;
@@ -34,6 +35,16 @@ static void test_heap(void){
     assert(!ph_destroy(PH_PROCESS,&err)&&err==87);
     assert(!ph_alloc(other,0,PH_MAX_BLOCK+1,&err)&&err==8);
     assert(ph_destroy(other,&err));assert(ph_live==0);
+    uint32_t v=pvm_alloc(0,4097,0x3000,4,&err);assert(v&&!(v&4095u));
+    for(unsigned i=0;i<8192;i++)assert(MEM[v+i]==0);
+    MEM[v]=0x42;
+    assert(!pvm_free(v,4096,0x8000,&err)&&err==87);
+    assert(!pvm_free(v+4096,0,0x8000,&err)&&err==487);
+    assert(pvm_free(v,0,0x8000,&err)&&MEM[v]==0);
+    assert(!pvm_free(v,0,0x8000,&err)&&err==487);
+    assert(!pvm_alloc(0,4096,0x2000,4,&err)&&err==87);
+    assert(!pvm_alloc(0,4096,0x3000,0x40,&err)&&err==87);
+    assert(!pvm_alloc(0,PVM_BLOCK_LIMIT+1,0x3000,4,&err)&&err==87);
     assert(!munmap(guest,1ull<<32));MEM=NULL;
 }
 int main(void){
@@ -43,7 +54,8 @@ int main(void){
         "GetLastError","SetLastError","GetACP","GetOEMCP","GetCurrentProcess","GetCurrentThread","GetProcAddress","GetStartupInfoA","GetStartupInfoA",
         "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA",
         "GetModuleHandleA","GetModuleHandleW","GetModuleFileNameA","GetModuleFileNameW",
-        "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree"};
+        "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree",
+        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -72,7 +84,7 @@ int main(void){
     for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
     for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
     for(unsigned i=22;i<=23;i++)assert(!permitted(&cpu,i));
-    assert(!permitted(&cpu,34));
+    assert(!permitted(&cpu,41));
     entry_probe_set_image(32,128);
     memcpy(bytes+32,"kernel32.dll",13);
     for(unsigned i=0;i<13;i++)bytes[64+i*2]=(uint8_t)"kernel32.dll"[i];
@@ -84,7 +96,16 @@ int main(void){
     P32(516,96);assert(!permitted(&cpu,24));
     memcpy(bytes+96,"GetLastError",13);
     P32(516,ENTRY_PROBE_KERNEL32);P32(520,96);assert(permitted(&cpu,10));
+    // Lookup of an approved function not present in the static import table.
+    memcpy(bytes+96,"GetEnvironmentStringsA",23);assert(permitted(&cpu,10));
     memcpy(bytes+96,"SteamAPI_Init",14);assert(!permitted(&cpu,10));
+    memcpy(bytes+96,"LoadLibraryA",13);assert(!permitted(&cpu,10));
+    P32(516,0);P32(520,4096);P32(524,0x3000);P32(528,4);
+    assert(permitted(&cpu,22));P32(528,0x40);assert(!permitted(&cpu,22));
+    P32(516,0x40000000);P32(520,0);P32(524,0x8000);assert(permitted(&cpu,40));
+    P32(520,4096);assert(!permitted(&cpu,40));
+    P32(516,0);assert(permitted(&cpu,34));P32(516,0x400000);assert(!permitted(&cpu,34));
+    for(unsigned i=35;i<=39;i++)assert(permitted(&cpu,i));
     P32(516,0);P32(520,600);P32(524,32);
     assert(permitted(&cpu,26));assert(permitted(&cpu,27));
     P32(524,100);assert(!permitted(&cpu,27));
@@ -101,6 +122,6 @@ int main(void){
     SETREG(&cpu,R_ESP,764);assert(permitted(&cpu,0));assert(!permitted(&cpu,2));assert(!permitted(&cpu,5));
     SETREG(&cpu,R_ESP,0xfffffffcu);assert(!permitted(&cpu,0));
     test_heap();
-    puts("PASS: CRT stack bounds, protected dispatch rejection and real guest heap regression");
+    puts("PASS: dynamic export policy, FLS subset, guest heap and committed virtual memory regression");
     return 0;
 }
