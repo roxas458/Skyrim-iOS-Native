@@ -6,9 +6,25 @@
 #include <time.h>
 #include <unistd.h>
 #include "shims.h"
+#ifdef FNV_IOS_BOOT_PROBE
+#include "entry_probe_text.h"
+extern int host_entry_probe_is_active(void);
+extern _Thread_local uint32_t host_last_error;
+#endif
 
 // code page 1252 is treated as Latin-1 (identical for the ASCII the engine uses)
 SHIM(MultiByteToWideChar) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){
+        uint32_t src=ARG(c,2),dst=ARG(c,4);
+        int32_t n=(int32_t)ARG(c,3),cap=(int32_t)ARG(c,5);
+        if(n==-1){n=1;while(MEM[src+n-1])n++;}
+        if(!cap){RET(c,n,6);return;}
+        if(cap<n){host_last_error=122;RET(c,0,6);return;}
+        for(int32_t i=0;i<n;i++){uint16_t ch=probe_cp1252_decode(MEM[src+i]);memcpy(MEM+dst+2u*i,&ch,2);}
+        RET(c,n,6);return;
+    }
+#endif
     uint32_t src = ARG(c, 2); int32_t n = (int32_t)ARG(c, 3); uint32_t dst = ARG(c, 4); int32_t cap = (int32_t)ARG(c, 5);
     if (n < 0) n = (int32_t)strlen((char *)MEM + src) + 1;
     if (!cap) { RET(c, (uint32_t)n, 6); return; }
@@ -17,6 +33,22 @@ SHIM(MultiByteToWideChar) {
     RET(c, (uint32_t)k, 6);
 }
 SHIM(WideCharToMultiByte) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){
+        uint32_t src=ARG(c,2),dst=ARG(c,4),repl=ARG(c,6),usedp=ARG(c,7);
+        int32_t n=(int32_t)ARG(c,3),cap=(int32_t)ARG(c,5);
+        if(n==-1){n=1;while(MEM[src+2u*(n-1)]||MEM[src+2u*(n-1)+1])n++;}
+        if(cap&&cap<n){host_last_error=122;RET(c,0,8);return;}
+        int used=0;uint8_t replacement=repl?MEM[repl]:'?';
+        for(int32_t i=0;i<n;i++){
+            uint16_t ch=(uint16_t)MEM[src+2u*i]|(uint16_t)MEM[src+2u*i+1]<<8;
+            uint8_t v=probe_cp1252_encode(ch,replacement,&used);
+            if(cap)MEM[dst+i]=v;
+        }
+        if(usedp)P32(usedp,used);
+        RET(c,n,8);return;
+    }
+#endif
     uint32_t src = ARG(c, 2); int32_t n = (int32_t)ARG(c, 3); uint32_t dst = ARG(c, 4); int32_t cap = (int32_t)ARG(c, 5);
     if (n < 0) n = (int32_t)wlen(src) + 1;
     if (!cap) { RET(c, (uint32_t)n, 8); return; }
