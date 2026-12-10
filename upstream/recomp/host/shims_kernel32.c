@@ -192,6 +192,18 @@ SHIM(GetModuleHandleExW_) {
 SHIM(FreeLibrary_) { RET(c, 1, 1); }
 SHIM(GetProcAddress_) {
     uint32_t h = ARG(c, 0), pn = ARG(c, 1);
+#ifdef FNV_IOS_BOOT_PROBE
+    // The diagnostic policy has already validated the bounded string and handle.
+    if(h==MOD_BASE&&pn>=0x10000u){
+        for(int i=0;i<host_import_count&&i<MAX_IMPORTS;i++){
+            HostImport *hi=&host_imports[i];
+            if(hi->fn&&!strcasecmp(hi->dll,"kernel32.dll")&&!strcmp(hi->name,GSTR(pn))){
+                RET(c,IMPORT_THUNK_BASE+4u*(uint32_t)i,2);return;
+            }
+        }
+        last_error=127;RET(c,0,2);return;
+    }
+#endif
     char name[96];
     if (pn < 0x10000) snprintf(name, sizeof name, "#%u", pn); else snprintf(name, sizeof name, "%s", GSTR(pn));
     const char *dll = h >= MOD_BASE && (h - MOD_BASE) / 0x10000u < NMODS ? known_mods[(h - MOD_BASE) / 0x10000u] : "?";
@@ -199,6 +211,7 @@ SHIM(GetProcAddress_) {
     if (!fn) { fprintf(stderr, "[host] GetProcAddress(%s, %s) -> 0 (no shim)\n", dll, name); last_error = 127; RET(c, 0, 2); return; }
     for (int i = 0; i < host_import_count; i++)
         if (host_imports[i].fn == fn) { RET(c, IMPORT_THUNK_BASE + 4u * (uint32_t)i, 2); return; }
+    if(host_import_count<0||host_import_count>=MAX_IMPORTS){last_error=8;RET(c,0,2);return;}
     HostImport *hi = &host_imports[host_import_count];
     snprintf(hi->dll, sizeof hi->dll, "%s", dll); snprintf(hi->name, sizeof hi->name, "%s", name); hi->fn = fn;
     RET(c, IMPORT_THUNK_BASE + 4u * (uint32_t)host_import_count++, 2);
@@ -396,11 +409,19 @@ SHIM(TlsFree_) {
 SHIM(TlsGetValue_) {
     uint32_t i = ARG(c, 0);
     if (i >= TLS_SLOTS) { last_error = 87; RET(c, 0, 1); return; }
+#ifdef FNV_IOS_BOOT_PROBE
+    pthread_mutex_lock(&tls_mu);int valid=tls_used[i];pthread_mutex_unlock(&tls_mu);
+    if(!valid){last_error=87;RET(c,0,1);return;}
+#endif
     last_error = 0; RET(c, G32(REG(c, 272) + 0xE10 + 4 * i), 1);
 }
 SHIM(TlsSetValue_) {
     uint32_t i = ARG(c, 0);
     if (i >= TLS_SLOTS) { last_error = 87; RET(c, 0, 2); return; }
+#ifdef FNV_IOS_BOOT_PROBE
+    pthread_mutex_lock(&tls_mu);int valid=tls_used[i];pthread_mutex_unlock(&tls_mu);
+    if(!valid){last_error=87;RET(c,0,2);return;}
+#endif
     P32(REG(c, 272) + 0xE10 + 4 * i, ARG(c, 1)); RET(c, 1, 2);
 }
 SHIM(FlsAlloc_) {
