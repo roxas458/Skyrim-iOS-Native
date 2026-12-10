@@ -50,6 +50,12 @@ static void entry_probe_capture_export(CPU *c,uint32_t addr,char *out){
     if(!entry_probe_string(G32(sp+8),0,entry_probe_bottom,entry_probe_top,out,96))out[0]=0;
 }
 void host_entry_probe_image(uint32_t base,uint32_t size){entry_probe_set_image(base,size);}
+int host_entry_probe_writable(uint32_t a,uint32_t b){return entry_probe_add_writable(a,b);}
+int host_entry_probe_is_active(void){return entry_probe_active;}
+void host_entry_probe_sync_failure(CPU *c,uint32_t address){
+    entry_probe_reason="invalid_single_thread_sync_state";
+    rt_trap(c,91,address);
+}
 unsigned host_entry_probe_native_count(void){return entry_probe_native_calls;}
 const char *host_entry_probe_stop_reason(void){return entry_probe_reason?entry_probe_reason:"runtime_trap_or_return";}
 unsigned host_entry_probe_returns(uint32_t *out,unsigned capacity){
