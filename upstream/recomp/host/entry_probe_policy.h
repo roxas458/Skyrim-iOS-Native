@@ -6,7 +6,35 @@
 // graphics or network functions. Unknown calls stop.
 #define ENTRY_PROBE_MAX_IMPORTS 128u
 #define ENTRY_PROBE_STARTUPINFO_SIZE 68u
-enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5 };
+#define ENTRY_PROBE_KERNEL32 0xFD000000u
+static uint32_t probe_image_lo;
+static uint64_t probe_image_hi;
+static void entry_probe_set_image(uint32_t base,uint32_t size){
+    probe_image_lo=base;
+    probe_image_hi=(uint64_t)base+size;
+    if(!base||!size||probe_image_hi>0x100000000ull)probe_image_lo=0,probe_image_hi=0;
+}
+static int entry_probe_readable(uint32_t p,uint64_t n,uint32_t bottom,uint32_t top){
+    uint64_t end=(uint64_t)p+n;
+    return p&&n&&end<=0x100000000ull&&
+        ((p>=bottom&&end<=top)||(probe_image_lo&&p>=probe_image_lo&&end<=probe_image_hi));
+}
+static int entry_probe_string(uint32_t p,int wide,uint32_t bottom,uint32_t top,char *out,unsigned cap){
+    if(!p||!out||!cap)return 0;
+    for(unsigned i=0;i<cap;i++){
+        uint64_t pos=(uint64_t)p+i*(wide?2u:1u);
+        if(pos>UINT32_MAX||!entry_probe_readable((uint32_t)pos,wide?2u:1u,bottom,top))return 0;
+        uint16_t ch=MEM[pos];if(wide)ch|=(uint16_t)MEM[pos+1]<<8;
+        if(ch>127)return 0;
+        out[i]=(char)ch;if(!ch)return 1;
+    }
+    return 0;
+}
+static int entry_probe_stack_out(uint32_t p,uint64_t n,uint32_t bottom,uint32_t top,uint32_t sp,unsigned frame){
+    return p&&n&&p>=bottom&&(uint64_t)p+n<=top&&
+        !((uint64_t)p+n>sp&&p<(uint64_t)sp+frame);
+}
+enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13 };
 static int entry_probe_import_kind(uint32_t address) {
     if(address<IMPORT_THUNK_BASE||(address-IMPORT_THUNK_BASE)%4||
        host_import_count<0||host_import_count>MAX_IMPORTS)return -1;
@@ -18,12 +46,21 @@ static int entry_probe_import_kind(uint32_t address) {
        !strcmp(h->name,"GetTickCount")||!strcmp(h->name,"GetLastError")||
        !strcmp(h->name,"GetCurrentProcess")||!strcmp(h->name,"GetCurrentThread")||
        !strcmp(h->name,"GetACP")||!strcmp(h->name,"GetOEMCP")||!strcmp(h->name,"GetProcessHeap")||
-       !strcmp(h->name,"GetCommandLineA")||!strcmp(h->name,"GetCommandLineW"))return PROBE_NO_ARGS;
+       !strcmp(h->name,"GetCommandLineA")||!strcmp(h->name,"GetCommandLineW")||!strcmp(h->name,"TlsAlloc"))return PROBE_NO_ARGS;
     if(!strcmp(h->name,"GetSystemTimeAsFileTime")||
        !strcmp(h->name,"QueryPerformanceCounter")||
        !strcmp(h->name,"QueryPerformanceFrequency"))return PROBE_OUT64;
     if(!strcmp(h->name,"GetStartupInfoA")||!strcmp(h->name,"GetStartupInfoW"))return PROBE_STARTUPINFO;
-    if(!strcmp(h->name,"SetLastError")||!strcmp(h->name,"HeapDestroy"))return PROBE_SCALAR;
+    if(!strcmp(h->name,"SetLastError")||!strcmp(h->name,"HeapDestroy")||
+       !strcmp(h->name,"TlsFree")||!strcmp(h->name,"TlsGetValue"))return PROBE_SCALAR;
+    if(!strcmp(h->name,"TlsSetValue"))return PROBE_TWO_ARGS;
+    if(!strcmp(h->name,"GetModuleHandleA"))return PROBE_MODULE_A;
+    if(!strcmp(h->name,"GetModuleHandleW"))return PROBE_MODULE_W;
+    if(!strcmp(h->name,"GetProcAddress"))return PROBE_PROC;
+    if(!strcmp(h->name,"GetModuleFileNameA"))return PROBE_FILENAME_A;
+    if(!strcmp(h->name,"GetModuleFileNameW"))return PROBE_FILENAME_W;
+    if(!strcmp(h->name,"GetSystemDirectoryW"))return PROBE_SYSDIR;
+    if(!strcmp(h->name,"GetCPInfo"))return PROBE_CPINFO;
     if(!strcmp(h->name,"HeapCreate")||!strcmp(h->name,"HeapAlloc")||
        !strcmp(h->name,"HeapFree")||!strcmp(h->name,"HeapSize"))return PROBE_THREE_ARGS;
     if(!strcmp(h->name,"HeapReAlloc"))return PROBE_FOUR_ARGS;
@@ -34,7 +71,10 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
     int kind=entry_probe_import_kind(address);
     if(!c||!MEM||kind<0||bottom>=top)return 0;
     uint32_t sp=REG(c,R_ESP);
-    unsigned frame=kind==PROBE_NO_ARGS?4u:kind==PROBE_THREE_ARGS?16u:kind==PROBE_FOUR_ARGS?20u:8u;
+    unsigned frame=kind==PROBE_NO_ARGS?4u:
+        (kind==PROBE_THREE_ARGS||kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W)?16u:
+        kind==PROBE_FOUR_ARGS?20u:
+        (kind==PROBE_TWO_ARGS||kind==PROBE_PROC||kind==PROBE_SYSDIR||kind==PROBE_CPINFO)?12u:8u;
     if(sp<bottom||(uint64_t)sp+frame>top)return 0;
     unsigned size=kind==PROBE_OUT64?8u:kind==PROBE_STARTUPINFO?ENTRY_PROBE_STARTUPINFO_SIZE:0u;
     if(size){
@@ -42,6 +82,39 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
         // Output must stay inside the allocated stack, away from the active call frame.
         if(!out||out<bottom||(uint64_t)out+size>top)return 0;
         if((uint64_t)out+size>sp&&out<(uint64_t)sp+frame)return 0;
+    }
+    if(kind==PROBE_MODULE_A||kind==PROBE_MODULE_W){
+        uint32_t p=G32(sp+4);char name[96];
+        if(!p)return probe_image_lo!=0;
+        if(!entry_probe_string(p,kind==PROBE_MODULE_W,bottom,top,name,sizeof name))return 0;
+        return !strcasecmp(name,"kernel32.dll")||!strcasecmp(name,"kernel32")||
+            (probe_image_lo&&(!strcasecmp(name,"TESV.exe")||!strcasecmp(name,"TESV")));
+    }
+    if(kind==PROBE_PROC){
+        // Resolve only exact, already registered and approved kernel32 imports.
+        // No guessed exports, ordinal shortcuts or authentication dispatch.
+        char name[96];
+        if(G32(sp+4)!=ENTRY_PROBE_KERNEL32||
+           !entry_probe_string(G32(sp+8),0,bottom,top,name,sizeof name))return 0;
+        for(int i=0;i<host_import_count;i++){
+            int k=entry_probe_import_kind(IMPORT_THUNK_BASE+4u*(unsigned)i);
+            if(k>=0&&k!=PROBE_PROC&&!strcmp(host_imports[i].name,name))return 1;
+        }
+        return 0;
+    }
+    if(kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W){
+        uint32_t h=G32(sp+4),p=G32(sp+8),n=G32(sp+12);
+        return probe_image_lo&&(!h||h==probe_image_lo)&&n<=32768u&&
+            entry_probe_stack_out(p,(uint64_t)n*(kind==PROBE_FILENAME_W?2u:1u),bottom,top,sp,frame);
+    }
+    if(kind==PROBE_SYSDIR){
+        uint32_t n=G32(sp+8);
+        return n==0||(n<=32768u&&entry_probe_stack_out(G32(sp+4),(uint64_t)n*2u,bottom,top,sp,frame));
+    }
+    if(kind==PROBE_CPINFO){
+        uint32_t cp=G32(sp+4);
+        return (cp==0||cp==1||cp==437||cp==1252)&&
+            entry_probe_stack_out(G32(sp+8),20u,bottom,top,sp,frame);
     }
     return 1;
 }
