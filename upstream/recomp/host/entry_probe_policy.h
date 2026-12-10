@@ -2,6 +2,7 @@
 #include "host.h"
 #include <strings.h>
 #include "entry_probe_version.h"
+#include "entry_probe_text.h"
 
 // Bounded CRT startup observation. No license, module-loading, file,
 // graphics or network functions. Unknown calls stop.
@@ -50,7 +51,7 @@ static int entry_probe_write_out(uint32_t p,uint64_t n,uint32_t bottom,uint32_t 
         if(p>=probe_write_ranges[i].start&&(uint64_t)p+n<=probe_write_ranges[i].end)return 1;
     return 0;
 }
-enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16, PROBE_VERSION_A=17, PROBE_VERSION_W=18, PROBE_SYSINFO=19, PROBE_CS1=20, PROBE_CS2=21, PROBE_CS3=22, PROBE_SLIST=23, PROBE_ATOMIC1=24, PROBE_ATOMIC2=25, PROBE_ATOMIC3=26 };
+enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16, PROBE_VERSION_A=17, PROBE_VERSION_W=18, PROBE_SYSINFO=19, PROBE_CS1=20, PROBE_CS2=21, PROBE_CS3=22, PROBE_SLIST=23, PROBE_ATOMIC1=24, PROBE_ATOMIC2=25, PROBE_ATOMIC3=26, PROBE_MB2W=27, PROBE_W2MB=28 };
 static int entry_probe_name_kind(const char *name){
     if(!name||!*name)return -1;
     if(!strcmp(name,"GetCurrentProcessId")||!strcmp(name,"GetCurrentThreadId")||
@@ -92,6 +93,8 @@ static int entry_probe_name_kind(const char *name){
     if(!strcmp(name,"InterlockedIncrement")||!strcmp(name,"InterlockedDecrement"))return PROBE_ATOMIC1;
     if(!strcmp(name,"InterlockedExchange")||!strcmp(name,"InterlockedExchangeAdd"))return PROBE_ATOMIC2;
     if(!strcmp(name,"InterlockedCompareExchange"))return PROBE_ATOMIC3;
+    if(!strcmp(name,"MultiByteToWideChar"))return PROBE_MB2W;
+    if(!strcmp(name,"WideCharToMultiByte"))return PROBE_W2MB;
     if(!strcmp(name,"HeapCreate")||!strcmp(name,"HeapAlloc")||
        !strcmp(name,"HeapFree")||!strcmp(name,"HeapSize"))return PROBE_THREE_ARGS;
     if(!strcmp(name,"HeapReAlloc"))return PROBE_FOUR_ARGS;
@@ -112,7 +115,7 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
     int kind=entry_probe_import_kind(address);
     if(!c||!MEM||kind<0||bottom>=top)return 0;
     uint32_t sp=REG(c,R_ESP);
-    unsigned frame=kind==PROBE_NO_ARGS?4u:
+    unsigned frame=kind==PROBE_MB2W?28u:kind==PROBE_W2MB?36u:kind==PROBE_NO_ARGS?4u:
         (kind==PROBE_THREE_ARGS||kind==PROBE_CS3||kind==PROBE_ATOMIC3||kind==PROBE_VM_FREE||kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W)?16u:
         (kind==PROBE_FOUR_ARGS||kind==PROBE_VM_ALLOC)?20u:
         (kind==PROBE_TWO_ARGS||kind==PROBE_CS2||kind==PROBE_ATOMIC2||kind==PROBE_PROC||kind==PROBE_SYSDIR||kind==PROBE_CPINFO)?12u:8u;
@@ -139,6 +142,35 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
            !entry_probe_string(G32(sp+8),0,bottom,top,name,sizeof name))return 0;
         int k=entry_probe_name_kind(name);
         return k>=0&&k!=PROBE_PROC;
+    }
+    if(kind==PROBE_MB2W||kind==PROBE_W2MB){
+        int wide=kind==PROBE_W2MB;
+        uint32_t cp=G32(sp+4),flags=G32(sp+8),src=G32(sp+12),dst=G32(sp+20);
+        int32_t n=(int32_t)G32(sp+16),cap=(int32_t)G32(sp+24);
+        unsigned unit=wide?2u:1u,outunit=wide?1u:2u;
+        if((cp!=0&&cp!=1252)||(flags!=0&&flags!=(wide?0x400u:1u))||
+           !src||n==0||n< -1||n>(int32_t)PROBE_TEXT_MAX||cap<0||cap>(int32_t)PROBE_TEXT_MAX)return 0;
+        if(n==-1){
+            unsigned i;
+            for(i=0;i<PROBE_TEXT_MAX;i++){
+                uint64_t a=(uint64_t)src+i*unit;
+                if(a>UINT32_MAX||!entry_probe_readable((uint32_t)a,unit,bottom,top))return 0;
+                if(!MEM[a]&&(!wide||!MEM[a+1]))break;
+            }
+            if(i==PROBE_TEXT_MAX)return 0;
+            n=(int32_t)i+1;
+        }
+        if(!entry_probe_readable(src,(uint64_t)n*unit,bottom,top))return 0;
+        if(cap&&(!entry_probe_write_out(dst,(uint64_t)cap*outunit,bottom,top,sp,frame)||
+                 probe_text_overlap(src,(uint64_t)n*unit,dst,(uint64_t)cap*outunit)))return 0;
+        if(wide){
+            uint32_t repl=G32(sp+28),used=G32(sp+32);
+            if(repl&&!entry_probe_readable(repl,1,bottom,top))return 0;
+            if(used&&(!entry_probe_write_out(used,4,bottom,top,sp,frame)||
+                probe_text_overlap(used,4,src,(uint64_t)n*unit)||
+                probe_text_overlap(used,4,dst,cap)))return 0;
+        }
+        return 1;
     }
     if(kind>=PROBE_SYSINFO&&kind<=PROBE_ATOMIC3){
         uint32_t p=G32(sp+4);
