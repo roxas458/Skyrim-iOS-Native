@@ -98,7 +98,7 @@ int main(void){
         "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA",
         "GetModuleHandleA","GetModuleHandleW","GetModuleFileNameA","GetModuleFileNameW",
         "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree",
-        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW","GetSystemInfo","InitializeCriticalSection","InitializeCriticalSectionEx","InterlockedCompareExchange","MultiByteToWideChar","WideCharToMultiByte"};
+        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW","GetSystemInfo","InitializeCriticalSection","InitializeCriticalSectionEx","InterlockedCompareExchange","MultiByteToWideChar","WideCharToMultiByte","GetStdHandle","GetFileType","GetCurrentDirectoryA","GetCurrentDirectoryW","GetUserDefaultLCID","GetUserDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","SetHandleCount"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -127,7 +127,16 @@ int main(void){
     for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
     for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
     for(unsigned i=22;i<=23;i++)assert(!permitted(&cpu,i));
-    assert(!permitted(&cpu,49));
+    assert(!permitted(&cpu,59));
+    P32(516,(uint32_t)-10);assert(permitted(&cpu,49));
+    P32(516,0);assert(!permitted(&cpu,49));
+    P32(516,0x10);assert(permitted(&cpu,50));
+    P32(516,0x13);assert(!permitted(&cpu,50));
+    P32(516,32);P32(520,600);
+    assert(permitted(&cpu,51));assert(permitted(&cpu,52));
+    P32(520,510);assert(!permitted(&cpu,51));
+    P32(516,0);P32(520,0);assert(permitted(&cpu,52));
+    for(unsigned i=53;i<=58;i++)assert(permitted(&cpu,i));
     P32(516,1252);P32(520,0);P32(524,300);P32(528,2);P32(532,600);P32(536,2);
     assert(permitted(&cpu,47));assert(permitted(&cpu,48));
     P32(532,300);assert(!permitted(&cpu,47));assert(!permitted(&cpu,48));
