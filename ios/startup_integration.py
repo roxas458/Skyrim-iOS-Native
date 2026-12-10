@@ -158,7 +158,7 @@ static NSArray<NSString *> *missingBaseResources(NSURL *gameRoot) {
 }
 
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.2-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.3-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -280,7 +280,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.2-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.9.3-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -323,7 +323,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.2-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.3-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
