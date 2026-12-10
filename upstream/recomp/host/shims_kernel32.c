@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "host.h"
 #include "entry_probe_version.h"
+#include "entry_probe_sync.h"
 #include "fme_macbeth_shim.h"   // fme_macbeth_thread_bind: FME follows the guest thread per host thread
 
 const char *host_saved_cmdline;
@@ -126,6 +127,10 @@ static void probe_version_call(CPU *c,int wide){
 }
 SHIM(GetVersionExA_) { probe_version_call(c,0); }
 SHIM(GetVersionExW_) { probe_version_call(c,1); }
+#ifdef FNV_IOS_BOOT_PROBE
+SHIM(GetSystemInfo_) { probe_system_info(MEM+ARG(c,0));RET(c,0,1); }
+SHIM(GetNativeSystemInfo_) { probe_system_info(MEM+ARG(c,0));RET(c,0,1); }
+#endif
 SHIM(GetCommandLineA_) {
     if (!cmdline_a) { uint32_t n = (uint32_t)strlen(host_saved_cmdline) + 1; cmdline_a = gmalloc(n); memcpy(MEM + cmdline_a, host_saved_cmdline, n); }
     RET(c, cmdline_a, 0);
@@ -602,6 +607,9 @@ typedef struct { const char *name; ShimFn fn; } Shim;
 static const Shim kernel32[] = {
 #define E(n) { #n, n##_ },
     E(GetLastError) E(SetLastError) E(GetVersion) E(GetVersionExA) E(GetVersionExW) E(GetCommandLineA) E(GetCommandLineW)
+#ifdef FNV_IOS_BOOT_PROBE
+    E(GetSystemInfo) E(GetNativeSystemInfo)
+#endif
     E(GetModuleHandleA) E(GetModuleHandleW) E(GetModuleHandleExW) E(GetModuleFileNameA) E(GetModuleFileNameW)
     E(GetSystemDirectoryW) E(LoadLibraryA) E(LoadLibraryW) E(LoadLibraryExW)
     E(FreeLibrary) E(GetProcAddress) E(GetCurrentProcess) E(GetCurrentThread)
@@ -624,6 +632,13 @@ static const Shim kernel32[] = {
 ShimFn host_kernel32_exact(const char *name){
     for(size_t i=0;i<sizeof kernel32/sizeof *kernel32;i++)
         if(!strcmp(kernel32[i].name,name))return kernel32[i].fn;
+    // Only this explicit kernel32 synchronization subset may be looked up here.
+    static const char *const sync_names[]={"InitializeCriticalSection","InitializeCriticalSectionAndSpinCount",
+        "InitializeCriticalSectionEx","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection",
+        "TryEnterCriticalSection","InitializeSListHead","InterlockedIncrement","InterlockedDecrement",
+        "InterlockedExchange","InterlockedExchangeAdd","InterlockedCompareExchange"};
+    for(unsigned i=0;i<sizeof sync_names/sizeof *sync_names;i++)
+        if(!strcmp(sync_names[i],name))return host_find_shim("kernel32.dll",name);
     return NULL;
 }
 #endif
