@@ -562,8 +562,21 @@ SHIM(IsValidCodePage_) {
 }
 SHIM(GetStartupInfoA_) { uint32_t p = ARG(c, 0); memset(MEM + p, 0, 68); P32(p, 68); RET(c, 0, 1); }
 SHIM(GetStartupInfoW_) { uint32_t p = ARG(c, 0); memset(MEM + p, 0, 68); P32(p, 68); RET(c, 0, 1); }
-SHIM(GetStdHandle_) { RET(c, 0x10 + (ARG(c, 0) & 3), 1); }
-SHIM(GetFileType_) { RET(c, 2, 1); }                      // FILE_TYPE_CHAR
+SHIM(GetStdHandle_) {
+#ifdef FNV_IOS_BOOT_PROBE
+    uint32_t h=ARG(c,0);
+    if(h!=(uint32_t)-10&&h!=(uint32_t)-11&&h!=(uint32_t)-12){last_error=87;RET(c,UINT32_MAX,1);return;}
+#endif
+    RET(c,0x10+(ARG(c,0)&3),1);
+}
+SHIM(GetFileType_) {
+#ifdef FNV_IOS_BOOT_PROBE
+    uint32_t h=ARG(c,0);
+    if(h<0x10u||h>0x12u){last_error=6;RET(c,0,1);return;}
+    last_error=0;
+#endif
+    RET(c,2,1); // guest console FILE_TYPE_CHAR
+}
 SHIM(SetHandleCount_) { RET(c, ARG(c, 0), 1); }
 SHIM(SetUnhandledExceptionFilter_) { RET(c, 0, 1); }
 SHIM(UnhandledExceptionFilter_) { RET(c, 0, 1); }
@@ -651,7 +664,9 @@ ShimFn host_kernel32_exact(const char *name){
         "InitializeCriticalSectionEx","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection",
         "TryEnterCriticalSection","InitializeSListHead","InterlockedIncrement","InterlockedDecrement",
         "InterlockedExchange","InterlockedExchangeAdd","InterlockedCompareExchange",
-        "MultiByteToWideChar","WideCharToMultiByte"};
+        "MultiByteToWideChar","WideCharToMultiByte",
+        "GetCurrentDirectoryA","GetCurrentDirectoryW","GetUserDefaultLCID",
+        "GetUserDefaultLangID","GetConsoleCP","GetConsoleOutputCP"};
     for(unsigned i=0;i<sizeof sync_names/sizeof *sync_names;i++)
         if(!strcmp(sync_names[i],name))return host_find_shim("kernel32.dll",name);
     return NULL;
