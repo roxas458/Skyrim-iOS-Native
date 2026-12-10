@@ -51,7 +51,7 @@ static int entry_probe_write_out(uint32_t p,uint64_t n,uint32_t bottom,uint32_t 
         if(p>=probe_write_ranges[i].start&&(uint64_t)p+n<=probe_write_ranges[i].end)return 1;
     return 0;
 }
-enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16, PROBE_VERSION_A=17, PROBE_VERSION_W=18, PROBE_SYSINFO=19, PROBE_CS1=20, PROBE_CS2=21, PROBE_CS3=22, PROBE_SLIST=23, PROBE_ATOMIC1=24, PROBE_ATOMIC2=25, PROBE_ATOMIC3=26, PROBE_MB2W=27, PROBE_W2MB=28 };
+enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16, PROBE_VERSION_A=17, PROBE_VERSION_W=18, PROBE_SYSINFO=19, PROBE_CS1=20, PROBE_CS2=21, PROBE_CS3=22, PROBE_SLIST=23, PROBE_ATOMIC1=24, PROBE_ATOMIC2=25, PROBE_ATOMIC3=26, PROBE_MB2W=27, PROBE_W2MB=28, PROBE_STD_HANDLE=29, PROBE_FILE_TYPE=30, PROBE_CWD_A=31, PROBE_CWD_W=32 };
 static int entry_probe_name_kind(const char *name){
     if(!name||!*name)return -1;
     if(!strcmp(name,"GetCurrentProcessId")||!strcmp(name,"GetCurrentThreadId")||
@@ -60,7 +60,9 @@ static int entry_probe_name_kind(const char *name){
        !strcmp(name,"GetACP")||!strcmp(name,"GetOEMCP")||!strcmp(name,"GetProcessHeap")||
        !strcmp(name,"GetCommandLineA")||!strcmp(name,"GetCommandLineW")||!strcmp(name,"TlsAlloc")||!strcmp(name,"GetEnvironmentStrings")||
        !strcmp(name,"GetEnvironmentStringsA")||!strcmp(name,"GetEnvironmentStringsW")||
-       !strcmp(name,"GetVersion"))return PROBE_NO_ARGS;
+       !strcmp(name,"GetVersion")||!strcmp(name,"GetUserDefaultLCID")||
+       !strcmp(name,"GetUserDefaultLangID")||!strcmp(name,"GetConsoleCP")||
+       !strcmp(name,"GetConsoleOutputCP"))return PROBE_NO_ARGS;
     if(!strcmp(name,"GetSystemTimeAsFileTime")||
        !strcmp(name,"QueryPerformanceCounter")||
        !strcmp(name,"QueryPerformanceFrequency"))return PROBE_OUT64;
@@ -69,7 +71,12 @@ static int entry_probe_name_kind(const char *name){
        !strcmp(name,"TlsFree")||!strcmp(name,"TlsGetValue")||!strcmp(name,"FlsFree")||
        !strcmp(name,"FlsGetValue")||!strcmp(name,"FreeEnvironmentStringsA")||
        !strcmp(name,"FreeEnvironmentStringsW")||!strcmp(name,"IsValidCodePage")||
-       !strcmp(name,"EncodePointer")||!strcmp(name,"DecodePointer"))return PROBE_SCALAR;
+       !strcmp(name,"EncodePointer")||!strcmp(name,"DecodePointer")||
+       !strcmp(name,"SetHandleCount")||!strcmp(name,"IsProcessorFeaturePresent"))return PROBE_SCALAR;
+    if(!strcmp(name,"GetStdHandle"))return PROBE_STD_HANDLE;
+    if(!strcmp(name,"GetFileType"))return PROBE_FILE_TYPE;
+    if(!strcmp(name,"GetCurrentDirectoryA"))return PROBE_CWD_A;
+    if(!strcmp(name,"GetCurrentDirectoryW"))return PROBE_CWD_W;
     if(!strcmp(name,"TlsSetValue")||!strcmp(name,"FlsSetValue"))return PROBE_TWO_ARGS;
     if(!strcmp(name,"FlsAlloc"))return PROBE_FLS_ALLOC;
     if(!strcmp(name,"VirtualAlloc"))return PROBE_VM_ALLOC;
@@ -118,7 +125,7 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
     unsigned frame=kind==PROBE_MB2W?28u:kind==PROBE_W2MB?36u:kind==PROBE_NO_ARGS?4u:
         (kind==PROBE_THREE_ARGS||kind==PROBE_CS3||kind==PROBE_ATOMIC3||kind==PROBE_VM_FREE||kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W)?16u:
         (kind==PROBE_FOUR_ARGS||kind==PROBE_VM_ALLOC)?20u:
-        (kind==PROBE_TWO_ARGS||kind==PROBE_CS2||kind==PROBE_ATOMIC2||kind==PROBE_PROC||kind==PROBE_SYSDIR||kind==PROBE_CPINFO)?12u:8u;
+        (kind==PROBE_TWO_ARGS||kind==PROBE_CWD_A||kind==PROBE_CWD_W||kind==PROBE_CS2||kind==PROBE_ATOMIC2||kind==PROBE_PROC||kind==PROBE_SYSDIR||kind==PROBE_CPINFO)?12u:8u;
     if(sp<bottom||(uint64_t)sp+frame>top)return 0;
     unsigned size=kind==PROBE_OUT64?8u:kind==PROBE_STARTUPINFO?ENTRY_PROBE_STARTUPINFO_SIZE:0u;
     if(size){
@@ -142,6 +149,16 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
            !entry_probe_string(G32(sp+8),0,bottom,top,name,sizeof name))return 0;
         int k=entry_probe_name_kind(name);
         return k>=0&&k!=PROBE_PROC;
+    }
+    if(kind==PROBE_STD_HANDLE){
+        uint32_t h=G32(sp+4);return h==(uint32_t)-10||h==(uint32_t)-11||h==(uint32_t)-12;
+    }
+    if(kind==PROBE_FILE_TYPE){
+        uint32_t h=G32(sp+4);return h>=0x10u&&h<=0x12u;
+    }
+    if(kind==PROBE_CWD_A||kind==PROBE_CWD_W){
+        uint32_t n=G32(sp+4);
+        return n==0||(n<=32768u&&entry_probe_write_out(G32(sp+8),(uint64_t)n*(kind==PROBE_CWD_W?2u:1u),bottom,top,sp,frame));
     }
     if(kind==PROBE_MB2W||kind==PROBE_W2MB){
         int wide=kind==PROBE_W2MB;
