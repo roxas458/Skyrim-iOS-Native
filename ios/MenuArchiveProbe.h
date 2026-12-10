@@ -105,7 +105,7 @@ static MenuArchiveProbe menu_archive_probe_fd(int fd){
         if(!end||end==p)goto done;
         size_t n=(size_t)(end-p);
         if(n>=4&&!strcasecmp((const char *)p+n-4,".swf"))swfs++;
-        if(is_interface[i]&&!strcasecmp((const char *)p,"mainmenu.swf")){main_menu++;menu_index=i;}
+        if(is_interface[i]&&!strcasecmp((const char *)p,"startmenu.swf")){main_menu++;menu_index=i;}
         pos+=n+1;
     }
     if(pos!=file_names)goto done;
