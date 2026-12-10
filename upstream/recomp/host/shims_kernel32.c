@@ -546,8 +546,25 @@ SHIM(SetThreadAffinityMask_) { (void)ARG(c, 0); RET(c, 1, 2); }
 SHIM(IsBadWritePtr_) { uint32_t p = ARG(c, 0), sz = ARG(c, 1); RET(c, sz != 0 && p == 0, 2); }
 SHIM(OutputDebugStringA_) { fprintf(stderr, "[guest] %s", GSTR(ARG(c, 0))); RET(c, 0, 1); }
 SHIM(OutputDebugStringW_) { char s[512]; wide_to_ascii(ARG(c, 0), s, sizeof s); fprintf(stderr, "[guest] %s", s); RET(c, 0, 1); }
+#ifdef FNV_IOS_BOOT_PROBE
+#include "entry_probe_pointer.h"
+static pthread_once_t probe_pointer_once=PTHREAD_ONCE_INIT;
+static uint32_t probe_pointer_cookie;
+static void probe_pointer_init(void){
+    do { probe_pointer_cookie=arc4random(); } while(!probe_pointer_cookie);
+}
+SHIM(EncodePointer_) {
+    pthread_once(&probe_pointer_once,probe_pointer_init);
+    RET(c,probe_encode_pointer(ARG(c,0),probe_pointer_cookie),1);
+}
+SHIM(DecodePointer_) {
+    pthread_once(&probe_pointer_once,probe_pointer_init);
+    RET(c,probe_decode_pointer(ARG(c,0),probe_pointer_cookie),1);
+}
+#else
 SHIM(EncodePointer_) { RET(c, ARG(c, 0), 1); }
 SHIM(DecodePointer_) { RET(c, ARG(c, 0), 1); }
+#endif
 SHIM(Sleep_) {
     uint32_t ms = ARG(c, 0);
     if (ms == 0xFFFFFFFFu) { fprintf(stderr, "[host] Sleep(INFINITE) — guest waits forever\n"); exit(4); }
