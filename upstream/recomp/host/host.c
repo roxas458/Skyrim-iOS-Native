@@ -37,6 +37,18 @@ static _Thread_local uint32_t entry_probe_trace[ENTRY_PROBE_MAX_IMPORTS];
 static _Thread_local unsigned entry_probe_completed,entry_probe_native_calls;
 static _Thread_local uint32_t entry_probe_eax[ENTRY_PROBE_MAX_IMPORTS];
 static _Thread_local const char *entry_probe_reason;
+static _Thread_local char entry_probe_export[96];
+static _Thread_local char entry_probe_export_trace[ENTRY_PROBE_MAX_IMPORTS][96];
+int host_entry_probe_export_allowed(const char *name){int k=entry_probe_name_kind(name);return k>=0&&k!=PROBE_PROC;}
+const char *host_entry_probe_requested_export(void){return entry_probe_export;}
+const char *host_entry_probe_export_at(unsigned i){return i<entry_probe_completed?entry_probe_export_trace[i]:"";}
+static void entry_probe_capture_export(CPU *c,uint32_t addr,char *out){
+    out[0]=0;
+    if(entry_probe_import_kind(addr)!=PROBE_PROC)return;
+    uint32_t sp=REG(c,R_ESP);
+    if(sp<entry_probe_bottom||(uint64_t)sp+12u>entry_probe_top)return;
+    if(!entry_probe_string(G32(sp+8),0,entry_probe_bottom,entry_probe_top,out,96))out[0]=0;
+}
 void host_entry_probe_image(uint32_t base,uint32_t size){entry_probe_set_image(base,size);}
 unsigned host_entry_probe_native_count(void){return entry_probe_native_calls;}
 const char *host_entry_probe_stop_reason(void){return entry_probe_reason?entry_probe_reason:"runtime_trap_or_return";}
@@ -60,6 +72,7 @@ int host_entry_probe_boundary(CPU *c,uint32_t addr) {
         entry_probe_initial=0;return 0;
     }
     if(entry_probe_allows_import(c,addr))return 0;
+    entry_probe_capture_export(c,addr,entry_probe_export);
     // Internal native dispatch may continue only within the verified original image.
     if(probe_image_lo&&addr>=probe_image_lo&&(uint64_t)addr<probe_image_hi&&rt_has_fn(addr)){
         if(entry_probe_native_calls<4096u){entry_probe_native_calls++;return 0;}
@@ -71,7 +84,7 @@ int host_entry_probe_boundary(CPU *c,uint32_t addr) {
     return 1;
 }
 int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
-    entry_probe_completed=0;entry_probe_native_calls=0;entry_probe_reason=NULL;
+    entry_probe_completed=0;entry_probe_native_calls=0;entry_probe_reason=NULL;entry_probe_export[0]=0;
     if(!c||!MEM||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
     uint32_t teb=REG(c,272);
     if(!teb||teb>0xffffffe4u||G32(teb+0x18)!=teb)return -1;
@@ -158,6 +171,7 @@ static void bind_imports(uint32_t base) {
 void rt_import_call(CPU *c, uint32_t addr) {
 #ifdef FNV_IOS_BOOT_PROBE
     if(entry_probe_active&&!entry_probe_allows_import(c,addr)){
+        entry_probe_capture_export(c,addr,entry_probe_export);
         entry_probe_reason=entry_probe_completed>=ENTRY_PROBE_MAX_IMPORTS?"import_limit":"argument_or_import_validation";
         rt_trap(c,90,addr);
     }
@@ -175,6 +189,10 @@ void rt_import_call(CPU *c, uint32_t addr) {
     if (trace) fprintf(stderr, "[imp] %s!%s(%#x, %#x, %#x, %#x)\n", hi->dll, hi->name,
                        G32(REG(c, R_ESP) + 4), G32(REG(c, R_ESP) + 8), G32(REG(c, R_ESP) + 12), G32(REG(c, R_ESP) + 16));
     CPU *previous_import=import_cpu;import_cpu=c;
+#ifdef FNV_IOS_BOOT_PROBE
+    if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS)
+        entry_probe_capture_export(c,addr,entry_probe_export_trace[entry_probe_completed]);
+#endif
     hi->fn(c);
 #ifdef FNV_IOS_BOOT_PROBE
     if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS){
