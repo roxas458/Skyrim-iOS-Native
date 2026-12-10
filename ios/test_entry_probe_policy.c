@@ -4,6 +4,7 @@
 #include <sys/mman.h>
 #include "entry_probe_heap.h"
 #include "entry_probe_vm.h"
+#include "entry_probe_pointer.h"
 // Compile the actual guest allocator into the standalone regression binary.
 #include "../upstream/recomp/host/gheap.c"
 uint8_t *MEM;
@@ -47,7 +48,20 @@ static void test_heap(void){
     assert(!pvm_alloc(0,PVM_BLOCK_LIMIT+1,0x3000,4,&err)&&err==87);
     assert(!munmap(guest,1ull<<32));MEM=NULL;
 }
+static void test_pointer(void){
+    const uint32_t values[]={0,1,0xffffffffu,0x80000000u,0x00401000u,0xfee00000u};
+    for(unsigned r=0;r<32;r++){
+        uint32_t cookie=0xa5bcd000u|r;
+        for(unsigned i=0;i<sizeof values/sizeof values[0];i++){
+            uint32_t p=values[i],e=probe_encode_pointer(p,cookie);
+            assert(probe_decode_pointer(e,cookie)==p);
+            assert(probe_encode_pointer(probe_decode_pointer(p,cookie),cookie)==p);
+        }
+        assert(probe_encode_pointer(0,cookie)!=0);
+    }
+}
 int main(void){
+    test_pointer();
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
     const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
@@ -98,6 +112,10 @@ int main(void){
     P32(516,ENTRY_PROBE_KERNEL32);P32(520,96);assert(permitted(&cpu,10));
     // Lookup of an approved function not present in the static import table.
     memcpy(bytes+96,"GetEnvironmentStringsA",23);assert(permitted(&cpu,10));
+    memcpy(bytes+96,"EncodePointer",14);assert(permitted(&cpu,10));
+    memcpy(bytes+96,"DecodePointer",14);assert(permitted(&cpu,10));
+    assert(entry_probe_name_kind("EncodePointer")==PROBE_SCALAR);
+    assert(entry_probe_name_kind("DecodePointer")==PROBE_SCALAR);
     memcpy(bytes+96,"SteamAPI_Init",14);assert(!permitted(&cpu,10));
     memcpy(bytes+96,"LoadLibraryA",13);assert(!permitted(&cpu,10));
     P32(516,0);P32(520,4096);P32(524,0x3000);P32(528,4);
