@@ -115,6 +115,7 @@ extern const char *host_entry_probe_stop_reason(void);
 extern const char *host_entry_probe_requested_export(void);
 extern const char *host_entry_probe_export_at(unsigned);
 extern void host_entry_probe_image(uint32_t,uint32_t);
+extern int fnv_startup_graphics_probe(unsigned *,unsigned *);
 static NSDictionary *entryImportDescription(uint32_t addr){
     if(addr>=IMPORT_THUNK_BASE && !((addr-IMPORT_THUNK_BASE)%4u)){
         unsigned index=(addr-IMPORT_THUNK_BASE)/4u;
@@ -186,7 +187,7 @@ static NSDictionary *metalStartupCheck(void){
         @"gpu_buffer_roundtrip":@(ok),@"original_game_renderer_verified":@NO};
 }
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.5-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.6-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -310,7 +311,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.5-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.9.6-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -374,7 +375,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.5-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.6-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
@@ -396,12 +397,35 @@ def adapt_app(app):
     button.enabled=NO;
     self.status.text=@"Preparing guarded runtime startup test.";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-        NSDictionary *result=prepareOriginalImage(self.environment.gameRoot);
+        NSMutableDictionary *result=[prepareOriginalImage(self.environment.gameRoot) mutableCopy];
         NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
-        BOOL saved=docs&&data&&[data writeToURL:[docs URLByAppendingPathComponent:@"EngineRuntimeDiagnostics.json"] options:NSDataWritingAtomic error:nil];
+        NSURL *report=[docs URLByAppendingPathComponent:@"EngineRuntimeDiagnostics.json"];
+        BOOL saved=docs&&data&&[data writeToURL:report options:NSDataWritingAtomic error:nil];
+        // Preserve the original execution report before entering the independent GPU test.
+        if(saved&&MEM&&[result[@"entry_preparation_passed"] boolValue]&&
+           [result[@"metal_preflight"][@"gpu_buffer_roundtrip"] boolValue]){
+            NSURL *graphicsURL=[docs URLByAppendingPathComponent:@"GraphicsDiagnostics.json"];
+            NSDictionary *pending=@{@"version":@"0.9.6",@"state":@"running",
+                @"original_game_renderer_verified":@NO,@"synthetic_bridge_test":@YES};
+            NSData *journal=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
+            if(journal&&[journal writeToURL:graphicsURL options:NSDataWritingAtomic error:nil]){
+                unsigned frames=0,pixels=0;
+                int rc=fnv_startup_graphics_probe(&frames,&pixels);
+                NSDictionary *graphics=@{@"version":@"0.9.6",@"state":rc==0?@"passed":@"failed",
+                    @"result":@(rc),@"completed_frames":@(frames),@"verified_pixels":@(pixels),
+                    @"expected_frames":@3,@"synthetic_bridge_test":@YES,
+                    @"original_game_renderer_verified":@NO};
+                fnv_ios_boot_finish(rc);
+                NSData *gdata=[NSJSONSerialization dataWithJSONObject:graphics options:NSJSONWritingPrettyPrinted error:nil];
+                if(gdata)[gdata writeToURL:graphicsURL options:NSDataWritingAtomic error:nil];
+                result[@"d3d9_metal_bridge"]=graphics;
+                data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
+                saved=data&&[data writeToURL:report options:NSDataWritingAtomic error:nil];
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData VFS: %@ / %@\nEntry preparation: %@\nStartup imports: %@\nStop: %@\n%@\n%@",
+            self.status.text=[NSString stringWithFormat:@"PE mapped: %@\nThread: %@\nTLS: %@\nNative IAT: %@ (%@)\nRuntime calls: %@ / %@\nEntry stack: %@\nData VFS: %@ / %@\nEntry preparation: %@\nStartup imports: %@\nStop: %@\nD3D9 bridge: %@ (%@/3 frames)\n%@\n%@",
                 [result[@"image_mapped"] boolValue]?@"YES":@"NO",
                 [result[@"thread_prepared"] boolValue]?@"YES":@"NO",
                 [result[@"tls_template_verified"] boolValue]?@"YES":@"NO",
@@ -412,6 +436,7 @@ def adapt_app(app):
                 [result[@"entry_preparation_passed"] boolValue]?@"YES":@"INCOMPLETE",
                 result[@"entry_imports_completed_count"]?:@0,
                 result[@"entry_stop_target"][@"name"]?:@"none / unresolved",
+                result[@"d3d9_metal_bridge"][@"state"]?:@"not tested",result[@"d3d9_metal_bridge"][@"completed_frames"]?:@0,
                 result[@"error"]?:@"Game launch blocked",
                 saved?@"EngineRuntimeDiagnostics.json saved":@"Diagnostic write failed"];
             if(!MEM)button.enabled=YES;
