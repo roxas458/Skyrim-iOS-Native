@@ -8,6 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "host.h"
+#include "entry_probe_version.h"
 #include "fme_macbeth_shim.h"   // fme_macbeth_thread_bind: FME follows the guest thread per host thread
 
 const char *host_saved_cmdline;
@@ -114,11 +115,17 @@ void host_thread_init(CPU *c, uint32_t stack_size) {
 SHIM(GetLastError_) { RET(c, last_error, 0); }
 SHIM(SetLastError_) { last_error = ARG(c, 0); RET(c, 0, 1); }
 SHIM(GetVersion_) { RET(c, 0x0A280105u, 0); }            // "Windows XP SP2-ish": 5.1 build 2600
-SHIM(GetVersionExA_) {
-    uint32_t v = ARG(c, 0);
-    P32(v + 4, 5); P32(v + 8, 1); P32(v + 12, 2600); P32(v + 16, 2);
-    RET(c, 1, 1);
+static void probe_version_call(CPU *c,int wide){
+    uint32_t p=ARG(c,0);
+    if(!p||p>UINT32_MAX-4u){last_error=87;RET(c,0,1);return;}
+    uint32_t n=G32(p);
+    if(!probe_version_size_valid(n,wide)||(uint64_t)p+n>0x100000000ull){
+        last_error=87;RET(c,0,1);return;
+    }
+    RET(c,probe_version_fill(MEM+p,n,wide),1);
 }
+SHIM(GetVersionExA_) { probe_version_call(c,0); }
+SHIM(GetVersionExW_) { probe_version_call(c,1); }
 SHIM(GetCommandLineA_) {
     if (!cmdline_a) { uint32_t n = (uint32_t)strlen(host_saved_cmdline) + 1; cmdline_a = gmalloc(n); memcpy(MEM + cmdline_a, host_saved_cmdline, n); }
     RET(c, cmdline_a, 0);
@@ -594,7 +601,7 @@ SHIM(ExitProcess_) {
 typedef struct { const char *name; ShimFn fn; } Shim;
 static const Shim kernel32[] = {
 #define E(n) { #n, n##_ },
-    E(GetLastError) E(SetLastError) E(GetVersion) E(GetVersionExA) E(GetCommandLineA) E(GetCommandLineW)
+    E(GetLastError) E(SetLastError) E(GetVersion) E(GetVersionExA) E(GetVersionExW) E(GetCommandLineA) E(GetCommandLineW)
     E(GetModuleHandleA) E(GetModuleHandleW) E(GetModuleHandleExW) E(GetModuleFileNameA) E(GetModuleFileNameW)
     E(GetSystemDirectoryW) E(LoadLibraryA) E(LoadLibraryW) E(LoadLibraryExW)
     E(FreeLibrary) E(GetProcAddress) E(GetCurrentProcess) E(GetCurrentThread)
