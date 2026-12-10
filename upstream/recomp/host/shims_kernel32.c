@@ -51,7 +51,7 @@ void host_init_args(int argc, char **argv) {
     // allocated lazily (heap needs MEM); stash in a static until first use
     static char saved[4096];
     memcpy(saved, buf, sizeof saved);
-    cmdline_a = 0;
+    cmdline_a = cmdline_w = 0;
     host_saved_cmdline = saved;
 }
 
@@ -276,7 +276,18 @@ SHIM(GetSystemTimeAsFileTime_) {
 SHIM(IsProcessorFeaturePresent_) { uint32_t f = ARG(c, 0); RET(c, f == 6 || f == 7 || f == 10 || f == 13, 1); } // SSE/SSE2/3DNow!-no/SSE3
 SHIM(IsDebuggerPresent_) { RET(c, 0, 0); }
 
-// heaps: one guest heap backs all of them
+// Boot probe uses checked logical heap handles over the existing guest allocator.
+#ifdef FNV_IOS_BOOT_PROBE
+#include "entry_probe_heap.h"
+SHIM(HeapCreate_) { uint32_t r=ph_create(ARG(c,0),ARG(c,1),ARG(c,2),&last_error); RET(c,r,3); }
+SHIM(GetProcessHeap_) { RET(c,PH_PROCESS,0); }
+SHIM(HeapDestroy_) { uint32_t r=ph_destroy(ARG(c,0),&last_error); RET(c,r,1); }
+SHIM(HeapAlloc_) { uint32_t r=ph_alloc(ARG(c,0),ARG(c,1),ARG(c,2),&last_error); RET(c,r,3); }
+SHIM(HeapFree_) { uint32_t r=ph_free(ARG(c,0),ARG(c,1),ARG(c,2),&last_error); RET(c,r,3); }
+SHIM(HeapReAlloc_) { uint32_t r=ph_realloc(ARG(c,0),ARG(c,1),ARG(c,2),ARG(c,3),&last_error); RET(c,r,4); }
+SHIM(HeapSize_) { uint32_t r=ph_size(ARG(c,0),ARG(c,1),ARG(c,2),&last_error); RET(c,r,3); }
+#else
+// Desktop behavior remains unchanged: one guest heap backs all of them.
 SHIM(HeapCreate_) { RET(c, 0x00F00000u, 3); }
 SHIM(GetProcessHeap_) { RET(c, 0x00F00000u, 0); }
 SHIM(HeapDestroy_) { RET(c, 1, 1); }
@@ -284,6 +295,7 @@ SHIM(HeapAlloc_) { uint32_t f = ARG(c, 1), n = ARG(c, 2); uint32_t p = gmalloc(n
 SHIM(HeapFree_) { gfree(ARG(c, 2)); RET(c, 1, 3); }
 SHIM(HeapReAlloc_) { RET(c, grealloc(ARG(c, 2), ARG(c, 3)), 4); }
 SHIM(HeapSize_) { RET(c, gsize(ARG(c, 2)), 3); }
+#endif
 // VirtualAlloc keeps a list of reserved ranges so a fixed-address reservation that overlaps the
 // image or an earlier reservation fails (ERROR_INVALID_ADDRESS) exactly like on Windows; the game's
 // allocator probes fixed addresses and falls back when they are taken.
