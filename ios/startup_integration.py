@@ -103,6 +103,7 @@ def header(plan):
 
 NATIVE = r'''
 #import <CommonCrypto/CommonDigest.h>
+#import <Metal/Metal.h>
 #import "FNVGuestMemory.h"
 #include "RuntimeEntryPreparation.h"
 #include "GameResourceIntegration.h"
@@ -111,6 +112,8 @@ extern unsigned host_entry_probe_trace(uint32_t *,unsigned);
 extern unsigned host_entry_probe_returns(uint32_t *,unsigned);
 extern unsigned host_entry_probe_native_count(void);
 extern const char *host_entry_probe_stop_reason(void);
+extern const char *host_entry_probe_requested_export(void);
+extern const char *host_entry_probe_export_at(unsigned);
 extern void host_entry_probe_image(uint32_t,uint32_t);
 static NSDictionary *entryImportDescription(uint32_t addr){
     if(addr>=IMPORT_THUNK_BASE && !((addr-IMPORT_THUNK_BASE)%4u)){
@@ -161,14 +164,36 @@ static NSArray<NSString *> *missingBaseResources(NSURL *gameRoot) {
     return bad;
 }
 
+// Independent Metal smoke test, not the original game's D3D9 renderer.
+static NSDictionary *metalStartupCheck(void){
+    id<MTLDevice> d=MTLCreateSystemDefaultDevice();
+    id<MTLCommandQueue> q=[d newCommandQueue];
+    id<MTLBuffer> b=[d newBufferWithLength:64 options:MTLResourceStorageModeShared];
+    MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:16 height:16 mipmapped:NO];
+    desc.usage=MTLTextureUsageRenderTarget;
+    id<MTLTexture> t=[d newTextureWithDescriptor:desc];
+    id<MTLCommandBuffer> cmd=[q commandBuffer];
+    id<MTLBlitCommandEncoder> enc=[cmd blitCommandEncoder];
+    BOOL ok=NO;
+    if(b&&enc){[enc fillBuffer:b range:NSMakeRange(0,64) value:0x5a];[enc endEncoding];
+        [cmd commit];[cmd waitUntilCompleted];
+        if(cmd.status==MTLCommandBufferStatusCompleted){
+            const unsigned char *bytes=b.contents;ok=bytes!=NULL;
+            for(unsigned i=0;ok&&i<64;i++)if(bytes[i]!=0x5a)ok=NO;
+        }
+    }else if(enc)[enc endEncoding];
+    return @{@"device":@(d!=nil),@"command_queue":@(q!=nil),@"render_target":@(t!=nil),
+        @"gpu_buffer_roundtrip":@(ok),@"original_game_renderer_verified":@NO};
+}
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.4-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.5-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
         @"steam_import_count":@(STARTUP_AUTH_IMPORT_COUNT),
         @"delay_import_present":@(STARTUP_DELAY_IMPORT!=0),
         @"runtime_import_tests_passed":@NO,@"entry_stack_prepared":@NO} mutableCopy];
+    r[@"metal_preflight"]=metalStartupCheck();
     NSArray *missing=missingBaseResources(gameRoot);
     r[@"missing_or_invalid_base_resources"]=missing;
     r[@"base_resource_headers_passed"]=@(missing.count==0);
@@ -285,7 +310,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.4-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.9.5-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -307,10 +332,14 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 for(unsigned i=0;i<count;i++){
                     NSMutableDictionary *call=[entryImportDescription(trace[i]) mutableCopy];
                     if(i<returned)call[@"return_eax"]=@(returns[i]);
+                    const char *requested=host_entry_probe_export_at(i);
+                    if(requested&&*requested)call[@"requested_export"]=@(requested);
                     [completed addObject:call];
                 }
                 r[@"entry_native_dispatch_count"]=@(host_entry_probe_native_count());
                 r[@"entry_stop_reason"]=@(host_entry_probe_stop_reason());
+                const char *blockedExport=host_entry_probe_requested_export();
+                if(blockedExport&&*blockedExport)r[@"entry_requested_export"]=@(blockedExport);
                 uint32_t stopSp=REG(&scratch,R_ESP);
                 if(code==90 && stopSp>=G32(teb+8) && (uint64_t)stopSp+4u<=G32(teb+4)){
                     NSMutableArray *arguments=[NSMutableArray array];
@@ -345,7 +374,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.4-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.5-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
