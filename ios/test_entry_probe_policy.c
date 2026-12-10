@@ -5,21 +5,41 @@ uint8_t *MEM;
 HostImport host_imports[MAX_IMPORTS];
 int host_import_count;
 static void dummy(CPU *c){(void)c;}
+static int permitted(CPU *c,unsigned i){return entry_probe_import_permitted(c,IMPORT_THUNK_BASE+4*i,256,768);}
 int main(void){
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
-    host_import_count=3;
-    host_imports[0]=(HostImport){"kernel32.dll","GetCurrentProcessId",dummy};
-    host_imports[1]=(HostImport){"kernel32.dll","QueryPerformanceCounter",dummy};
-    host_imports[2]=(HostImport){"steam_api.dll","GetCurrentProcessId",dummy};
-    assert(entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE,256,768));
+    const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
+        "GetLastError","SetLastError","GetACP","GetOEMCP","GetCurrentProcess","GetCurrentThread","GetProcAddress","GetStartupInfoA","GetStartupInfoA"};
+    host_import_count=sizeof names/sizeof names[0];
+    for(int i=0;i<host_import_count;i++){
+        snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
+        snprintf(host_imports[i].name,sizeof host_imports[i].name,"%s",names[i]);
+        host_imports[i].fn=i==12?NULL:dummy;
+    }
+    assert(permitted(&cpu,0));
     P32(516,600);
-    assert(entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+4,256,768));
-    P32(516,512);assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+4,256,768));
-    P32(516,765);assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+4,256,768));
-    assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+8,256,768));
+    assert(permitted(&cpu,1));
+    P32(516,512);assert(!permitted(&cpu,1));
+    P32(516,765);assert(!permitted(&cpu,1));
+    for(unsigned i=2;i<=3;i++){
+        P32(516,600);assert(permitted(&cpu,i));
+        P32(516,700);assert(permitted(&cpu,i)); // exact upper boundary
+        P32(516,701);assert(!permitted(&cpu,i));
+        P32(516,256);assert(permitted(&cpu,i));
+        P32(516,255);assert(!permitted(&cpu,i));
+        P32(516,444);assert(permitted(&cpu,i)); // ends at call frame
+        P32(516,445);assert(!permitted(&cpu,i));
+        P32(516,516);assert(!permitted(&cpu,i));
+        P32(516,520);assert(permitted(&cpu,i));
+        P32(516,0);assert(!permitted(&cpu,i));
+        P32(516,0xfffffff0u);assert(!permitted(&cpu,i));
+    }
+    for(unsigned i=4;i<=9;i++)assert(permitted(&cpu,i));
+    for(unsigned i=10;i<=13;i++)assert(!permitted(&cpu,i));
     assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+1,256,768));
-    assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+12,256,768));
-    puts("PASS: bounded startup query allowlist and protection rejection");
+    SETREG(&cpu,R_ESP,764);assert(permitted(&cpu,0));assert(!permitted(&cpu,2));assert(!permitted(&cpu,5));
+    SETREG(&cpu,R_ESP,0xfffffffcu);assert(!permitted(&cpu,0));
+    puts("PASS: startup info, CRT queries, exact stack bounds and protected dispatch rejection");
     return 0;
 }
