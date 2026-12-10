@@ -75,7 +75,7 @@ int host_entry_probe_boundary(CPU *c,uint32_t addr) {
     entry_probe_capture_export(c,addr,entry_probe_export);
     // Internal native dispatch may continue only within the verified original image.
     if(probe_image_lo&&addr>=probe_image_lo&&(uint64_t)addr<probe_image_hi&&rt_has_fn(addr)){
-        if(entry_probe_native_calls<4096u){entry_probe_native_calls++;return 0;}
+        if(entry_probe_native_calls<16384u){entry_probe_native_calls++;return 0;}
         entry_probe_reason="native_dispatch_limit";
     }else if(entry_probe_completed>=ENTRY_PROBE_MAX_IMPORTS)entry_probe_reason="import_limit";
     else if(entry_probe_import_kind(addr)>=0)entry_probe_reason="argument_or_module_validation";
@@ -94,7 +94,7 @@ int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
     jmp_buf *saved=trap_jb;
     CPU *saved_import=import_cpu;
     int64_t saved_budget=rt_budget;
-    rt_budget=100000;
+    rt_budget=500000;
     trap_jb=&jb;entry_probe_active=1;entry_probe_initial=1;entry_probe_expected=entry;
     int status;
     if(setjmp(jb)){status=trap_code;*stop_address=trap_addr;}
