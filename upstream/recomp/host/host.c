@@ -33,7 +33,7 @@ static _Thread_local CPU *import_cpu;
 static _Thread_local int entry_probe_active, entry_probe_initial;
 static _Thread_local uint32_t entry_probe_expected;
 static _Thread_local uint32_t entry_probe_bottom,entry_probe_top;
-static _Thread_local uint32_t entry_probe_trace[32];
+static _Thread_local uint32_t entry_probe_trace[ENTRY_PROBE_MAX_IMPORTS];
 static _Thread_local unsigned entry_probe_completed;
 unsigned host_entry_probe_trace(uint32_t *out,unsigned capacity){
     unsigned count=entry_probe_completed<capacity?entry_probe_completed:capacity;
@@ -41,7 +41,7 @@ unsigned host_entry_probe_trace(uint32_t *out,unsigned capacity){
     return count;
 }
 static int entry_probe_allows_import(CPU *c,uint32_t addr){
-    return entry_probe_completed<32&&entry_probe_import_permitted(c,addr,entry_probe_bottom,entry_probe_top);
+    return entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS&&entry_probe_import_permitted(c,addr,entry_probe_bottom,entry_probe_top);
 }
 extern int rt_has_fn(uint32_t);
 int host_entry_probe_boundary(CPU *c,uint32_t addr) {
@@ -57,7 +57,7 @@ int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
     entry_probe_completed=0;
     if(!c||!MEM||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
     uint32_t teb=REG(c,272);
-    if(!teb||teb>0xfffffff0u||G32(teb+0x18)!=teb)return -1;
+    if(!teb||teb>0xffffffe4u||G32(teb+0x18)!=teb)return -1;
     entry_probe_bottom=G32(teb+8);entry_probe_top=G32(teb+4);
     if(entry_probe_bottom>=entry_probe_top)return -1;
     jmp_buf jb;
@@ -157,7 +157,7 @@ void rt_import_call(CPU *c, uint32_t addr) {
     CPU *previous_import=import_cpu;import_cpu=c;
     hi->fn(c);
 #ifdef FNV_IOS_BOOT_PROBE
-    if(entry_probe_active&&entry_probe_completed<32)entry_probe_trace[entry_probe_completed++]=addr;
+    if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS)entry_probe_trace[entry_probe_completed++]=addr;
 #endif
     import_cpu=previous_import;
     if (trace) fprintf(stderr, "[imp]   -> %#x\n", REG(c, R_EAX));
