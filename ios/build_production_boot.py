@@ -158,7 +158,7 @@ def main():
     if a.out.is_symlink() or not all(outside(out,x) for x in (ROOT,a.exe.resolve().parent,a.generated.resolve(),a.archive.resolve().parent,a.compile_report.resolve().parent,a.link_report.resolve().parent)):
         p.error("Output must be independent of repository and inputs")
     out.mkdir(parents=True,exist_ok=True)
-    report=dict(version="0.9.2" if a.startup_probe else "0.8.2",target=TARGET,production_executable_linked=False,
+    report=dict(version="0.9.3" if a.startup_probe else "0.8.2",target=TARGET,production_executable_linked=False,
                 original_game_executed=False,authentication_verified=False,
                 device_execution_verified=False,game_build_ready=False,ipa_created=False,
                 blockers=["supported_authentication_not_established","production_guest_mapping_not_verified",
@@ -235,7 +235,7 @@ def main():
                             CFBundleIdentifier="org.skyrimnative.startupprobe",
                             CFBundleName="Skyrim Startup Probe",
                             CFBundleDisplayName="Skyrim Startup Probe",
-                            CFBundleShortVersionString="0.9.2",CFBundleVersion="19")
+                            CFBundleShortVersionString="0.9.3",CFBundleVersion="20")
                 ipa=out/"SkyrimNative-StartupProbe.ipa"
                 temporary=out/"SkyrimNative-StartupProbe.tmp"
                 prefix="Payload/SkyrimNativeStartupProbe.app/"
