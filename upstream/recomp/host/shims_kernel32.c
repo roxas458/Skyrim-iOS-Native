@@ -70,7 +70,8 @@ static uint8_t tls_used[TLS_SLOTS];
 #ifdef FNV_IOS_BOOT_PROBE
 static uint8_t fls_owned[TLS_SLOTS],fls_releasing[TLS_SLOTS];
 static uint32_t fls_callbacks[TLS_SLOTS];
-extern int host_entry_probe_callback_allowed(uint32_t);
+extern void host_entry_probe_require_fls_callback(CPU *,uint32_t);
+extern int host_entry_probe_is_active(void);
 extern void host_entry_probe_fls_callback(CPU *,uint32_t,uint32_t);
 #endif
 static uint32_t *tls_tebs;
@@ -468,7 +469,10 @@ SHIM(TlsSetValue_) {
 SHIM(FlsAlloc_) {
 #ifdef FNV_IOS_BOOT_PROBE
     uint32_t callback=ARG(c,0);
-    if(callback&&!host_entry_probe_callback_allowed(callback)){last_error=87;RET(c,UINT32_MAX,1);return;}
+    if(callback){
+        if(!host_entry_probe_is_active()){last_error=87;RET(c,UINT32_MAX,1);return;}
+        host_entry_probe_require_fls_callback(c,callback);
+    }
 #endif
     uint32_t r = tls_take_slot();
 #ifdef FNV_IOS_BOOT_PROBE
