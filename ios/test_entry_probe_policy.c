@@ -10,7 +10,8 @@ int main(void){
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
     const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
-        "GetLastError","SetLastError","GetACP","GetOEMCP","GetCurrentProcess","GetCurrentThread","GetProcAddress","GetStartupInfoA","GetStartupInfoA"};
+        "GetLastError","SetLastError","GetACP","GetOEMCP","GetCurrentProcess","GetCurrentThread","GetProcAddress","GetStartupInfoA","GetStartupInfoA",
+        "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -36,7 +37,13 @@ int main(void){
         P32(516,0xfffffff0u);assert(!permitted(&cpu,i));
     }
     for(unsigned i=4;i<=9;i++)assert(permitted(&cpu,i));
-    for(unsigned i=10;i<=13;i++)assert(!permitted(&cpu,i));
+    for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
+    for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
+    for(unsigned i=22;i<=24;i++)assert(!permitted(&cpu,i));
+    SETREG(&cpu,R_ESP,752);assert(permitted(&cpu,13));assert(!permitted(&cpu,17));
+    SETREG(&cpu,R_ESP,748);assert(permitted(&cpu,17));
+    SETREG(&cpu,R_ESP,756);assert(!permitted(&cpu,13));assert(permitted(&cpu,18));
+    SETREG(&cpu,R_ESP,512);
     assert(!entry_probe_import_permitted(&cpu,IMPORT_THUNK_BASE+1,256,768));
     SETREG(&cpu,R_ESP,764);assert(permitted(&cpu,0));assert(!permitted(&cpu,2));assert(!permitted(&cpu,5));
     SETREG(&cpu,R_ESP,0xfffffffcu);assert(!permitted(&cpu,0));
