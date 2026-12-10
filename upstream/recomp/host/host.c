@@ -77,6 +77,12 @@ int host_entry_probe_callback_allowed(uint32_t cb){
     return entry_probe_active&&probe_image_lo&&cb>=probe_image_lo&&
         (uint64_t)cb<probe_image_hi&&rt_has_fn(cb);
 }
+void host_entry_probe_require_fls_callback(CPU *c,uint32_t cb){
+    if(!host_entry_probe_callback_allowed(cb)){
+        entry_probe_reason="fls_callback_native_body_missing";
+        rt_trap(c,92,cb);
+    }
+}
 void host_entry_probe_fls_callback(CPU *c,uint32_t cb,uint32_t value){
     uint32_t esp=REG(c,R_ESP);
     if(!host_entry_probe_callback_allowed(cb)||entry_probe_callback_depth>=4||
