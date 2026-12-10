@@ -42,7 +42,8 @@ static int entry_probe_name_kind(const char *name){
        !strcmp(name,"GetCurrentProcess")||!strcmp(name,"GetCurrentThread")||
        !strcmp(name,"GetACP")||!strcmp(name,"GetOEMCP")||!strcmp(name,"GetProcessHeap")||
        !strcmp(name,"GetCommandLineA")||!strcmp(name,"GetCommandLineW")||!strcmp(name,"TlsAlloc")||!strcmp(name,"GetEnvironmentStrings")||
-       !strcmp(name,"GetEnvironmentStringsA")||!strcmp(name,"GetEnvironmentStringsW"))return PROBE_NO_ARGS;
+       !strcmp(name,"GetEnvironmentStringsA")||!strcmp(name,"GetEnvironmentStringsW")||
+       !strcmp(name,"GetVersion"))return PROBE_NO_ARGS;
     if(!strcmp(name,"GetSystemTimeAsFileTime")||
        !strcmp(name,"QueryPerformanceCounter")||
        !strcmp(name,"QueryPerformanceFrequency"))return PROBE_OUT64;
@@ -50,7 +51,8 @@ static int entry_probe_name_kind(const char *name){
     if(!strcmp(name,"SetLastError")||!strcmp(name,"HeapDestroy")||
        !strcmp(name,"TlsFree")||!strcmp(name,"TlsGetValue")||!strcmp(name,"FlsFree")||
        !strcmp(name,"FlsGetValue")||!strcmp(name,"FreeEnvironmentStringsA")||
-       !strcmp(name,"FreeEnvironmentStringsW")||!strcmp(name,"IsValidCodePage"))return PROBE_SCALAR;
+       !strcmp(name,"FreeEnvironmentStringsW")||!strcmp(name,"IsValidCodePage")||
+       !strcmp(name,"EncodePointer")||!strcmp(name,"DecodePointer"))return PROBE_SCALAR;
     if(!strcmp(name,"TlsSetValue")||!strcmp(name,"FlsSetValue"))return PROBE_TWO_ARGS;
     if(!strcmp(name,"FlsAlloc"))return PROBE_FLS_ALLOC;
     if(!strcmp(name,"VirtualAlloc"))return PROBE_VM_ALLOC;
