@@ -27,21 +27,39 @@ static _Thread_local int trap_code;
 static _Thread_local uint32_t trap_addr;
 static _Thread_local CPU *import_cpu;
 #ifdef FNV_IOS_BOOT_PROBE
-// Diagnostic guard: the first real entry dispatch is permitted, then stop
-// at the next indirect dispatch or host import. Never simulate authentication.
+#include "entry_probe_policy.h"
+// First entry plus bounded, read-only OS queries; stop before every other
+// external dispatch. Never simulate authentication.
 static _Thread_local int entry_probe_active, entry_probe_initial;
 static _Thread_local uint32_t entry_probe_expected;
+static _Thread_local uint32_t entry_probe_bottom,entry_probe_top;
+static _Thread_local uint32_t entry_probe_trace[32];
+static _Thread_local unsigned entry_probe_completed;
+unsigned host_entry_probe_trace(uint32_t *out,unsigned capacity){
+    unsigned count=entry_probe_completed<capacity?entry_probe_completed:capacity;
+    if(out&&count)memcpy(out,entry_probe_trace,count*sizeof *out);
+    return count;
+}
+static int entry_probe_allows_import(CPU *c,uint32_t addr){
+    return entry_probe_completed<32&&entry_probe_import_permitted(c,addr,entry_probe_bottom,entry_probe_top);
+}
 extern int rt_has_fn(uint32_t);
 int host_entry_probe_boundary(CPU *c,uint32_t addr) {
     if(!entry_probe_active)return 0;
     if(entry_probe_initial&&addr==entry_probe_expected){
         entry_probe_initial=0;return 0;
     }
+    if(entry_probe_allows_import(c,addr))return 0;
     rt_trap(c, 90, addr);
     return 1;
 }
 int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
-    if(!c||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
+    entry_probe_completed=0;
+    if(!c||!MEM||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
+    uint32_t teb=REG(c,272);
+    if(!teb||teb>0xfffffff0u||G32(teb+0x18)!=teb)return -1;
+    entry_probe_bottom=G32(teb+8);entry_probe_top=G32(teb+4);
+    if(entry_probe_bottom>=entry_probe_top)return -1;
     jmp_buf jb;
     jmp_buf *saved=trap_jb;
     CPU *saved_import=import_cpu;
@@ -122,7 +140,7 @@ static void bind_imports(uint32_t base) {
 // called by rt_call for addresses in the thunk range
 void rt_import_call(CPU *c, uint32_t addr) {
 #ifdef FNV_IOS_BOOT_PROBE
-    if(entry_probe_active)rt_trap(c,90,addr);
+    if(entry_probe_active&&!entry_probe_allows_import(c,addr))rt_trap(c,90,addr);
 #endif
     int i = (int)((addr - IMPORT_THUNK_BASE) / 4);
     if (i < 0 || i >= host_import_count) rt_trap(c, TRAP_NOFN, addr);
@@ -138,6 +156,9 @@ void rt_import_call(CPU *c, uint32_t addr) {
                        G32(REG(c, R_ESP) + 4), G32(REG(c, R_ESP) + 8), G32(REG(c, R_ESP) + 12), G32(REG(c, R_ESP) + 16));
     CPU *previous_import=import_cpu;import_cpu=c;
     hi->fn(c);
+#ifdef FNV_IOS_BOOT_PROBE
+    if(entry_probe_active&&entry_probe_completed<32)entry_probe_trace[entry_probe_completed++]=addr;
+#endif
     import_cpu=previous_import;
     if (trace) fprintf(stderr, "[imp]   -> %#x\n", REG(c, R_EAX));
 }
