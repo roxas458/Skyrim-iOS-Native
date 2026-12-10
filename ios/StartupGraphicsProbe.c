@@ -5,10 +5,12 @@
 #include "FNVLSFG.h"
 #include "BootDiagnostics.h"
 #include <stdio.h>
+#include <strings.h>
 
 extern int host_run_guest(CPU *,uint32_t);
 extern unsigned fnv_ios_probe_completed_frames(void);
 extern unsigned fnv_ios_probe_verified_pixels(void);
+extern void fnv_ios_probe_expect_pixel(uint32_t);
 
 static uint32_t import_address(void){
     const char *dll="d3d9.dll",*name="Direct3DCreate9";
@@ -67,6 +69,7 @@ int fnv_startup_graphics_probe(unsigned *frames,unsigned *pixels){
         uint32_t color=0xff000000u|((64u+32u*i)<<16)|(96u<<8)|160u;
         result=4;fnv_ios_boot_stage("startup_graphics_clear");
         if(!invoke(&cpu,method(dev,43),(uint32_t[]){dev,0,0,1,color,0x3f800000,0},7,&v)||v)goto done;
+        fnv_ios_probe_expect_pixel(color);
         result=5;fnv_ios_boot_stage("startup_graphics_present");
         if(!invoke(&cpu,method(dev,17),(uint32_t[]){dev,0,0,0,0},5,&v)||v)goto done;
     }
