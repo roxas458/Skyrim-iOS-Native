@@ -7,6 +7,12 @@
 #include <time.h>
 #include <unistd.h>
 #include "shims.h"
+#ifdef FNV_IOS_BOOT_PROBE
+#include "entry_probe_sync.h"
+extern int host_entry_probe_is_active(void);
+extern void host_entry_probe_sync_failure(CPU *,uint32_t);
+static _Thread_local ProbeCSState startup_cs;
+#endif
 
 // ---- handle table ----------------------------------------------------------------------------
 #define MAXH 65536
@@ -367,12 +373,32 @@ static pthread_mutex_t *cs_get(uint32_t a) {
     pthread_mutex_unlock(&cs_lock);
     return &n->m;
 }
-SHIM(InitializeCriticalSection) { memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 0, 1); }
-SHIM(InitializeCriticalSectionAndSpinCount) { memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 1, 2); }
-SHIM(InitializeCriticalSectionEx) { memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 1, 3); }
+SHIM(InitializeCriticalSection) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_init(&startup_cs,p))host_entry_probe_sync_failure(c,p);memset(MEM+p,0,24);RET(c,0,1);return;}
+#endif
+ memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 0, 1); }
+SHIM(InitializeCriticalSectionAndSpinCount) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_init(&startup_cs,p))host_entry_probe_sync_failure(c,p);memset(MEM+p,0,24);RET(c,1,2);return;}
+#endif
+ memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 1, 2); }
+SHIM(InitializeCriticalSectionEx) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_init(&startup_cs,p))host_entry_probe_sync_failure(c,p);memset(MEM+p,0,24);RET(c,1,3);return;}
+#endif
+ memset(MEM + ARG(c, 0), 0, 24); cs_get(ARG(c, 0)); RET(c, 1, 3); }
 SHIM(InitializeSListHead) { memset(MEM + ARG(c, 0), 0, 8); RET(c, 0, 1); }
-SHIM(DeleteCriticalSection) { RET(c, 0, 1); }
+SHIM(DeleteCriticalSection) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_delete(&startup_cs,p))host_entry_probe_sync_failure(c,p);RET(c,0,1);return;}
+#endif
+ RET(c, 0, 1); }
 SHIM(EnterCriticalSection) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_enter(&startup_cs,p))host_entry_probe_sync_failure(c,p);RET(c,0,1);return;}
+#endif
+
     uint32_t address=ARG(c,0);pthread_mutex_t *mutex=cs_get(address);
     if(pthread_mutex_trylock(mutex)) {
         diagnostic_state(c,"critical-section",address);
@@ -381,8 +407,16 @@ SHIM(EnterCriticalSection) {
     }
     RET(c,0,1);
 }
-SHIM(LeaveCriticalSection) { pthread_mutex_unlock(cs_get(ARG(c, 0))); RET(c, 0, 1); }
-SHIM(TryEnterCriticalSection) { RET(c, pthread_mutex_trylock(cs_get(ARG(c, 0))) == 0, 1); }
+SHIM(LeaveCriticalSection) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_leave(&startup_cs,p))host_entry_probe_sync_failure(c,p);RET(c,0,1);return;}
+#endif
+ pthread_mutex_unlock(cs_get(ARG(c, 0))); RET(c, 0, 1); }
+SHIM(TryEnterCriticalSection) {
+#ifdef FNV_IOS_BOOT_PROBE
+    if(host_entry_probe_is_active()){uint32_t p=ARG(c,0);if(!probe_cs_enter(&startup_cs,p))host_entry_probe_sync_failure(c,p);RET(c,1,1);return;}
+#endif
+ RET(c, pthread_mutex_trylock(cs_get(ARG(c, 0))) == 0, 1); }
 
 // interlocked: real atomics on guest memory (with mutex fallback for unaligned guest addresses on ARM64)
 static pthread_mutex_t unaligned_ilock = PTHREAD_MUTEX_INITIALIZER;
