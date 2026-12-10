@@ -34,7 +34,38 @@ static int entry_probe_stack_out(uint32_t p,uint64_t n,uint32_t bottom,uint32_t 
     return p&&n&&p>=bottom&&(uint64_t)p+n<=top&&
         !((uint64_t)p+n>sp&&p<(uint64_t)sp+frame);
 }
-enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13 };
+enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14 };
+static int entry_probe_name_kind(const char *name){
+    if(!name||!*name)return -1;
+    if(!strcmp(name,"GetCurrentProcessId")||!strcmp(name,"GetCurrentThreadId")||
+       !strcmp(name,"GetTickCount")||!strcmp(name,"GetLastError")||
+       !strcmp(name,"GetCurrentProcess")||!strcmp(name,"GetCurrentThread")||
+       !strcmp(name,"GetACP")||!strcmp(name,"GetOEMCP")||!strcmp(name,"GetProcessHeap")||
+       !strcmp(name,"GetCommandLineA")||!strcmp(name,"GetCommandLineW")||!strcmp(name,"TlsAlloc")||!strcmp(name,"GetEnvironmentStrings")||
+       !strcmp(name,"GetEnvironmentStringsA")||!strcmp(name,"GetEnvironmentStringsW"))return PROBE_NO_ARGS;
+    if(!strcmp(name,"GetSystemTimeAsFileTime")||
+       !strcmp(name,"QueryPerformanceCounter")||
+       !strcmp(name,"QueryPerformanceFrequency"))return PROBE_OUT64;
+    if(!strcmp(name,"GetStartupInfoA")||!strcmp(name,"GetStartupInfoW"))return PROBE_STARTUPINFO;
+    if(!strcmp(name,"SetLastError")||!strcmp(name,"HeapDestroy")||
+       !strcmp(name,"TlsFree")||!strcmp(name,"TlsGetValue")||!strcmp(name,"FlsFree")||
+       !strcmp(name,"FlsGetValue")||!strcmp(name,"FreeEnvironmentStringsA")||
+       !strcmp(name,"FreeEnvironmentStringsW")||!strcmp(name,"IsValidCodePage"))return PROBE_SCALAR;
+    if(!strcmp(name,"TlsSetValue")||!strcmp(name,"FlsSetValue"))return PROBE_TWO_ARGS;
+    if(!strcmp(name,"FlsAlloc"))return PROBE_FLS_ALLOC;
+    if(!strcmp(name,"GetModuleHandleA"))return PROBE_MODULE_A;
+    if(!strcmp(name,"GetModuleHandleW"))return PROBE_MODULE_W;
+    if(!strcmp(name,"GetProcAddress"))return PROBE_PROC;
+    if(!strcmp(name,"GetModuleFileNameA"))return PROBE_FILENAME_A;
+    if(!strcmp(name,"GetModuleFileNameW"))return PROBE_FILENAME_W;
+    if(!strcmp(name,"GetSystemDirectoryW"))return PROBE_SYSDIR;
+    if(!strcmp(name,"GetCPInfo"))return PROBE_CPINFO;
+    if(!strcmp(name,"HeapCreate")||!strcmp(name,"HeapAlloc")||
+       !strcmp(name,"HeapFree")||!strcmp(name,"HeapSize"))return PROBE_THREE_ARGS;
+    if(!strcmp(name,"HeapReAlloc"))return PROBE_FOUR_ARGS;
+    return -1;
+}
+
 static int entry_probe_import_kind(uint32_t address) {
     if(address<IMPORT_THUNK_BASE||(address-IMPORT_THUNK_BASE)%4||
        host_import_count<0||host_import_count>MAX_IMPORTS)return -1;
@@ -42,29 +73,7 @@ static int entry_probe_import_kind(uint32_t address) {
     if(index>=(unsigned)host_import_count)return -1;
     const HostImport *h=&host_imports[index];
     if(!h->fn||strcasecmp(h->dll,"kernel32.dll"))return -1;
-    if(!strcmp(h->name,"GetCurrentProcessId")||!strcmp(h->name,"GetCurrentThreadId")||
-       !strcmp(h->name,"GetTickCount")||!strcmp(h->name,"GetLastError")||
-       !strcmp(h->name,"GetCurrentProcess")||!strcmp(h->name,"GetCurrentThread")||
-       !strcmp(h->name,"GetACP")||!strcmp(h->name,"GetOEMCP")||!strcmp(h->name,"GetProcessHeap")||
-       !strcmp(h->name,"GetCommandLineA")||!strcmp(h->name,"GetCommandLineW")||!strcmp(h->name,"TlsAlloc"))return PROBE_NO_ARGS;
-    if(!strcmp(h->name,"GetSystemTimeAsFileTime")||
-       !strcmp(h->name,"QueryPerformanceCounter")||
-       !strcmp(h->name,"QueryPerformanceFrequency"))return PROBE_OUT64;
-    if(!strcmp(h->name,"GetStartupInfoA")||!strcmp(h->name,"GetStartupInfoW"))return PROBE_STARTUPINFO;
-    if(!strcmp(h->name,"SetLastError")||!strcmp(h->name,"HeapDestroy")||
-       !strcmp(h->name,"TlsFree")||!strcmp(h->name,"TlsGetValue"))return PROBE_SCALAR;
-    if(!strcmp(h->name,"TlsSetValue"))return PROBE_TWO_ARGS;
-    if(!strcmp(h->name,"GetModuleHandleA"))return PROBE_MODULE_A;
-    if(!strcmp(h->name,"GetModuleHandleW"))return PROBE_MODULE_W;
-    if(!strcmp(h->name,"GetProcAddress"))return PROBE_PROC;
-    if(!strcmp(h->name,"GetModuleFileNameA"))return PROBE_FILENAME_A;
-    if(!strcmp(h->name,"GetModuleFileNameW"))return PROBE_FILENAME_W;
-    if(!strcmp(h->name,"GetSystemDirectoryW"))return PROBE_SYSDIR;
-    if(!strcmp(h->name,"GetCPInfo"))return PROBE_CPINFO;
-    if(!strcmp(h->name,"HeapCreate")||!strcmp(h->name,"HeapAlloc")||
-       !strcmp(h->name,"HeapFree")||!strcmp(h->name,"HeapSize"))return PROBE_THREE_ARGS;
-    if(!strcmp(h->name,"HeapReAlloc"))return PROBE_FOUR_ARGS;
-    return -1;
+    return entry_probe_name_kind(h->name);
 }
 
 static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,uint32_t top){
@@ -91,17 +100,15 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
             (probe_image_lo&&(!strcasecmp(name,"TESV.exe")||!strcasecmp(name,"TESV")));
     }
     if(kind==PROBE_PROC){
-        // Resolve only exact, already registered and approved kernel32 imports.
-        // No guessed exports, ordinal shortcuts or authentication dispatch.
+        // A real kernel32 shim may be looked up dynamically even if it is not in
+        // the original static IAT. Unknown or protected exports remain blocked.
         char name[96];
         if(G32(sp+4)!=ENTRY_PROBE_KERNEL32||
            !entry_probe_string(G32(sp+8),0,bottom,top,name,sizeof name))return 0;
-        for(int i=0;i<host_import_count;i++){
-            int k=entry_probe_import_kind(IMPORT_THUNK_BASE+4u*(unsigned)i);
-            if(k>=0&&k!=PROBE_PROC&&!strcmp(host_imports[i].name,name))return 1;
-        }
-        return 0;
+        int k=entry_probe_name_kind(name);
+        return k>=0&&k!=PROBE_PROC;
     }
+    if(kind==PROBE_FLS_ALLOC)return G32(sp+4)==0; // callback lifecycle not implemented yet
     if(kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W){
         uint32_t h=G32(sp+4),p=G32(sp+8),n=G32(sp+12);
         return probe_image_lo&&(!h||h==probe_image_lo)&&n<=32768u&&
