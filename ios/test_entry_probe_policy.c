@@ -41,7 +41,9 @@ int main(void){
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
     const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
         "GetLastError","SetLastError","GetACP","GetOEMCP","GetCurrentProcess","GetCurrentThread","GetProcAddress","GetStartupInfoA","GetStartupInfoA",
-        "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA"};
+        "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA",
+        "GetModuleHandleA","GetModuleHandleW","GetModuleFileNameA","GetModuleFileNameW",
+        "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -69,7 +71,28 @@ int main(void){
     for(unsigned i=4;i<=9;i++)assert(permitted(&cpu,i));
     for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
     for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
-    for(unsigned i=22;i<=24;i++)assert(!permitted(&cpu,i));
+    for(unsigned i=22;i<=23;i++)assert(!permitted(&cpu,i));
+    assert(!permitted(&cpu,34));
+    entry_probe_set_image(32,128);
+    memcpy(bytes+32,"kernel32.dll",13);
+    for(unsigned i=0;i<13;i++)bytes[64+i*2]=(uint8_t)"kernel32.dll"[i];
+    P32(516,32);assert(permitted(&cpu,24));
+    P32(516,64);assert(permitted(&cpu,25));
+    P32(516,0);assert(permitted(&cpu,25));
+    P32(516,160);assert(!permitted(&cpu,25));
+    memcpy(bytes+96,"steam_api.dll",14);
+    P32(516,96);assert(!permitted(&cpu,24));
+    memcpy(bytes+96,"GetLastError",13);
+    P32(516,ENTRY_PROBE_KERNEL32);P32(520,96);assert(permitted(&cpu,10));
+    memcpy(bytes+96,"SteamAPI_Init",14);assert(!permitted(&cpu,10));
+    P32(516,0);P32(520,600);P32(524,32);
+    assert(permitted(&cpu,26));assert(permitted(&cpu,27));
+    P32(524,100);assert(!permitted(&cpu,27));
+    P32(516,600);P32(520,32);assert(permitted(&cpu,28));
+    P32(516,1252);P32(520,600);assert(permitted(&cpu,29));
+    P32(516,65001);assert(!permitted(&cpu,29));
+    for(unsigned i=30;i<=33;i++)assert(permitted(&cpu,i));
+    entry_probe_set_image(0,0);
     SETREG(&cpu,R_ESP,752);assert(permitted(&cpu,13));assert(!permitted(&cpu,17));
     SETREG(&cpu,R_ESP,748);assert(permitted(&cpu,17));
     SETREG(&cpu,R_ESP,756);assert(!permitted(&cpu,13));assert(permitted(&cpu,18));
