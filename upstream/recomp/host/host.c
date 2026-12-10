@@ -28,13 +28,23 @@ static _Thread_local uint32_t trap_addr;
 static _Thread_local CPU *import_cpu;
 #ifdef FNV_IOS_BOOT_PROBE
 #include "entry_probe_policy.h"
-// First entry plus bounded, read-only OS queries; stop before every other
-// external dispatch. Never simulate authentication.
+// Bounded original image dispatch plus validated CRT imports.
+// Unknown external calls and authentication remain outside the probe.
 static _Thread_local int entry_probe_active, entry_probe_initial;
 static _Thread_local uint32_t entry_probe_expected;
 static _Thread_local uint32_t entry_probe_bottom,entry_probe_top;
 static _Thread_local uint32_t entry_probe_trace[ENTRY_PROBE_MAX_IMPORTS];
-static _Thread_local unsigned entry_probe_completed;
+static _Thread_local unsigned entry_probe_completed,entry_probe_native_calls;
+static _Thread_local uint32_t entry_probe_eax[ENTRY_PROBE_MAX_IMPORTS];
+static _Thread_local const char *entry_probe_reason;
+void host_entry_probe_image(uint32_t base,uint32_t size){entry_probe_set_image(base,size);}
+unsigned host_entry_probe_native_count(void){return entry_probe_native_calls;}
+const char *host_entry_probe_stop_reason(void){return entry_probe_reason?entry_probe_reason:"runtime_trap_or_return";}
+unsigned host_entry_probe_returns(uint32_t *out,unsigned capacity){
+    unsigned count=entry_probe_completed<capacity?entry_probe_completed:capacity;
+    if(out&&count)memcpy(out,entry_probe_eax,count*sizeof *out);
+    return count;
+}
 unsigned host_entry_probe_trace(uint32_t *out,unsigned capacity){
     unsigned count=entry_probe_completed<capacity?entry_probe_completed:capacity;
     if(out&&count)memcpy(out,entry_probe_trace,count*sizeof *out);
@@ -50,11 +60,18 @@ int host_entry_probe_boundary(CPU *c,uint32_t addr) {
         entry_probe_initial=0;return 0;
     }
     if(entry_probe_allows_import(c,addr))return 0;
+    // Internal native dispatch may continue only within the verified original image.
+    if(probe_image_lo&&addr>=probe_image_lo&&(uint64_t)addr<probe_image_hi&&rt_has_fn(addr)){
+        if(entry_probe_native_calls<4096u){entry_probe_native_calls++;return 0;}
+        entry_probe_reason="native_dispatch_limit";
+    }else if(entry_probe_completed>=ENTRY_PROBE_MAX_IMPORTS)entry_probe_reason="import_limit";
+    else if(entry_probe_import_kind(addr)>=0)entry_probe_reason="argument_or_module_validation";
+    else entry_probe_reason="unapproved_external_or_missing_native_dispatch";
     rt_trap(c, 90, addr);
     return 1;
 }
 int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
-    entry_probe_completed=0;
+    entry_probe_completed=0;entry_probe_native_calls=0;entry_probe_reason=NULL;
     if(!c||!MEM||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
     uint32_t teb=REG(c,272);
     if(!teb||teb>0xffffffe4u||G32(teb+0x18)!=teb)return -1;
@@ -140,7 +157,10 @@ static void bind_imports(uint32_t base) {
 // called by rt_call for addresses in the thunk range
 void rt_import_call(CPU *c, uint32_t addr) {
 #ifdef FNV_IOS_BOOT_PROBE
-    if(entry_probe_active&&!entry_probe_allows_import(c,addr))rt_trap(c,90,addr);
+    if(entry_probe_active&&!entry_probe_allows_import(c,addr)){
+        entry_probe_reason=entry_probe_completed>=ENTRY_PROBE_MAX_IMPORTS?"import_limit":"argument_or_import_validation";
+        rt_trap(c,90,addr);
+    }
 #endif
     int i = (int)((addr - IMPORT_THUNK_BASE) / 4);
     if (i < 0 || i >= host_import_count) rt_trap(c, TRAP_NOFN, addr);
@@ -157,7 +177,10 @@ void rt_import_call(CPU *c, uint32_t addr) {
     CPU *previous_import=import_cpu;import_cpu=c;
     hi->fn(c);
 #ifdef FNV_IOS_BOOT_PROBE
-    if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS)entry_probe_trace[entry_probe_completed++]=addr;
+    if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS){
+        entry_probe_trace[entry_probe_completed]=addr;
+        entry_probe_eax[entry_probe_completed++]=REG(c,R_EAX);
+    }
 #endif
     import_cpu=previous_import;
     if (trace) fprintf(stderr, "[imp]   -> %#x\n", REG(c, R_EAX));
