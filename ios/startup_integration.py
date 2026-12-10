@@ -187,7 +187,7 @@ static NSDictionary *metalStartupCheck(void){
         @"gpu_buffer_roundtrip":@(ok),@"original_game_renderer_verified":@NO};
 }
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.7-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.8-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -198,6 +198,8 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     MenuArchiveProbe menu=menu_archive_probe(gameRoot.fileSystemRepresentation);
     r[@"menu_resources"]=@{@"index_valid":@(menu.index_valid!=0),@"folders":@(menu.folders),
         @"files":@(menu.files),@"swf_files":@(menu.swf_files),@"mainmenu_entries":@(menu.main_menu),
+        @"payload_checked":@(menu.menu_payload_checked!=0),@"swf_header_valid":@(menu.menu_payload_valid!=0),
+        @"swf_version":@(menu.menu_swf_version),@"swf_uncompressed_bytes":@(menu.menu_uncompressed_bytes),
         @"scaleform_initialized":@NO,@"original_menu_rendered":@NO};
     NSArray *missing=missingBaseResources(gameRoot);
     r[@"missing_or_invalid_base_resources"]=missing;
@@ -315,7 +317,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.7-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.9.8-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -379,7 +381,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.7-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.8-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
@@ -410,13 +412,13 @@ def adapt_app(app):
         if(saved&&MEM&&[result[@"entry_preparation_passed"] boolValue]&&
            [result[@"metal_preflight"][@"gpu_buffer_roundtrip"] boolValue]){
             NSURL *graphicsURL=[docs URLByAppendingPathComponent:@"GraphicsDiagnostics.json"];
-            NSDictionary *pending=@{@"version":@"0.9.7",@"state":@"running",
+            NSDictionary *pending=@{@"version":@"0.9.8",@"state":@"running",
                 @"original_game_renderer_verified":@NO,@"synthetic_bridge_test":@YES};
             NSData *journal=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(journal&&[journal writeToURL:graphicsURL options:NSDataWritingAtomic error:nil]){
                 unsigned frames=0,pixels=0;
                 int rc=fnv_startup_graphics_probe(&frames,&pixels);
-                NSDictionary *graphics=@{@"version":@"0.9.7",@"state":rc==0?@"passed":@"failed",
+                NSDictionary *graphics=@{@"version":@"0.9.8",@"state":rc==0?@"passed":@"failed",
                     @"result":@(rc),@"completed_frames":@(frames),@"verified_pixels":@(pixels),
                     @"expected_frames":@3,@"synthetic_bridge_test":@YES,
                     @"original_game_renderer_verified":@NO};
@@ -440,7 +442,7 @@ def adapt_app(app):
                 [result[@"entry_preparation_passed"] boolValue]?@"YES":@"INCOMPLETE",
                 result[@"entry_imports_completed_count"]?:@0,
                 result[@"entry_requested_export"]?:result[@"entry_stop_target"][@"name"]?:@"none / unresolved",
-                [result[@"menu_resources"][@"index_valid"] boolValue]?([result[@"menu_resources"][@"mainmenu_entries"] unsignedIntValue]==1?@"mainmenu found":@"mainmenu not confirmed"):@"index unverified",
+                [result[@"menu_resources"][@"index_valid"] boolValue]?([result[@"menu_resources"][@"mainmenu_entries"] unsignedIntValue]==1?([result[@"menu_resources"][@"swf_header_valid"] boolValue]?@"SWF header valid":@"mainmenu found, payload unverified"):@"mainmenu not confirmed"):@"index unverified",
                 result[@"d3d9_metal_bridge"][@"state"]?:@"not tested",result[@"d3d9_metal_bridge"][@"completed_frames"]?:@0,
                 result[@"error"]?:@"Game launch blocked",
                 saved?@"EngineRuntimeDiagnostics.json saved":@"Diagnostic write failed"];
