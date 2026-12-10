@@ -70,7 +70,20 @@ def startup_plan(pe):
             else: raise ValueError("Unterminated IAT")
         else: raise ValueError("Unterminated import descriptors")
     if len({a for a,_,_ in slots})!=len(slots): raise ValueError("Duplicate IAT slots")
+    # Only non-executable writable image regions; split around every IAT slot.
+    excluded=sorted({a for a,_,_ in slots}|({tls["index"]} if tls["index"] else set()))
+    writable=[]
+    for _,va,extent,_,_,flags in pe.sections:
+        if not extent or not (flags&0x80000000) or flags&0x20000000: continue
+        a,b=pe.base+va,pe.base+va+extent
+        for slot in excluded:
+            if slot+4<=a or slot>=b: continue
+            if a<slot:writable.append((a,slot))
+            a=max(a,slot+4)
+        if a<b:writable.append((a,b))
+    if len(writable)>256: raise ValueError("Too many writable startup ranges")
     return dict(base=pe.base,image_size=pe.size_image,entry=pe.base+pe.entry,
+                writable=writable,
                 file_size=len(pe.data),file_sha256=hashlib.sha256(pe.data).hexdigest(),
                 sections=sections,tls=tls,iat_slots=slots,authentication_import_count=len(auth),
                 delay_import_present=bool(pe.directory(13)[0]))
@@ -91,7 +104,9 @@ def header(plan):
            f'#define STARTUP_DELAY_IMPORT {int(plan["delay_import_present"])}',
            "static const uint32_t startup_sections[][3]={"]
     lines += ["{"+",".join(str(v)+"u" for v in row)+"}," for row in plan["sections"]]
-    lines += ["};","static const uint32_t startup_callbacks[]={"]
+    lines += ["};","static const uint32_t startup_writable[][2]={"]
+    lines += ["{"+",".join(str(v)+"u" for v in row)+"}," for row in plan["writable"]]
+    lines += ["{0,0}};","static const uint32_t startup_callbacks[]={"]
     lines += [str(v)+"u," for v in t["callbacks"]]
     lines += ["0};","static const NativeImportSlot startup_slots[]={"]
     for address,dll,name in plan["iat_slots"]:
@@ -115,6 +130,7 @@ extern const char *host_entry_probe_stop_reason(void);
 extern const char *host_entry_probe_requested_export(void);
 extern const char *host_entry_probe_export_at(unsigned);
 extern void host_entry_probe_image(uint32_t,uint32_t);
+extern int host_entry_probe_writable(uint32_t,uint32_t);
 extern int fnv_startup_graphics_probe(unsigned *,unsigned *);
 static NSDictionary *entryImportDescription(uint32_t addr){
     if(addr>=IMPORT_THUNK_BASE && !((addr-IMPORT_THUNK_BASE)%4u)){
@@ -187,7 +203,7 @@ static NSDictionary *metalStartupCheck(void){
         @"gpu_buffer_roundtrip":@(ok),@"original_game_renderer_verified":@NO};
 }
 static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
-    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.8-probe",
+    NSMutableDictionary *r=[@{@"schema":@1,@"version":@"0.9.9-probe",
         @"image_mapped":@NO,@"thread_prepared":@NO,@"tls_template_verified":@NO,
         @"tls_callbacks_executed":@NO,@"original_game_executed":@NO,
         @"authentication_verified":@NO,@"game_build_ready":@NO,
@@ -249,6 +265,14 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
     }
     MEM=guest;host_image_base=STARTUP_IMAGE_BASE;
     host_entry_probe_image(STARTUP_IMAGE_BASE,STARTUP_IMAGE_SIZE);
+    unsigned writableCount=0;
+    for(unsigned i=0;startup_writable[i][0];i++){
+        if(!host_entry_probe_writable(startup_writable[i][0],startup_writable[i][1])){
+            r[@"error"]=@"Writable startup range rejected";return r;
+        }
+        writableCount++;
+    }
+    r[@"startup_writable_ranges"]=@(writableCount);
     r[@"image_mapped"]=@YES;
     host_tls_template=tls;host_tls_template_size=STARTUP_TLS_SIZE;
     host_tls_block_size=STARTUP_TLS_SIZE+STARTUP_TLS_ZERO;
@@ -317,7 +341,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
         if(sp>=G32(teb+8)+4u && sp<G32(teb+4)){
             NSURL *docs=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
             NSURL *journal=[docs URLByAppendingPathComponent:@"EngineRuntimeProbe.json"];
-            NSDictionary *pending=@{@"version":@"0.9.8-probe",@"stage":@"entry_probe_pending",
+            NSDictionary *pending=@{@"version":@"0.9.9-probe",@"stage":@"entry_probe_pending",
                 @"authentication_verified":@NO,@"game_build_ready":@NO};
             NSData *data=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(docs&&data&&[data writeToURL:journal options:NSDataWritingAtomic error:nil]){
@@ -381,7 +405,7 @@ def adapt_app(app):
     anchor="extern const int rt_fn_count;"
     if app.count(anchor)!=1: raise ValueError("Unexpected production app")
     app=app.replace(anchor,anchor+"\n"+NATIVE)
-    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.8-probe')
+    app=app.replace('Skyrim Native 0.8.2','Skyrim Native 0.9.9-probe')
     anchor="    self.status.text=message;"
     if app.count(anchor)!=1: raise ValueError("Unexpected status anchor")
     app=app.replace(anchor,anchor+r'''
@@ -412,13 +436,13 @@ def adapt_app(app):
         if(saved&&MEM&&[result[@"entry_preparation_passed"] boolValue]&&
            [result[@"metal_preflight"][@"gpu_buffer_roundtrip"] boolValue]){
             NSURL *graphicsURL=[docs URLByAppendingPathComponent:@"GraphicsDiagnostics.json"];
-            NSDictionary *pending=@{@"version":@"0.9.8",@"state":@"running",
+            NSDictionary *pending=@{@"version":@"0.9.9",@"state":@"running",
                 @"original_game_renderer_verified":@NO,@"synthetic_bridge_test":@YES};
             NSData *journal=[NSJSONSerialization dataWithJSONObject:pending options:NSJSONWritingPrettyPrinted error:nil];
             if(journal&&[journal writeToURL:graphicsURL options:NSDataWritingAtomic error:nil]){
                 unsigned frames=0,pixels=0;
                 int rc=fnv_startup_graphics_probe(&frames,&pixels);
-                NSDictionary *graphics=@{@"version":@"0.9.8",@"state":rc==0?@"passed":@"failed",
+                NSDictionary *graphics=@{@"version":@"0.9.9",@"state":rc==0?@"passed":@"failed",
                     @"result":@(rc),@"completed_frames":@(frames),@"verified_pixels":@(pixels),
                     @"expected_frames":@3,@"synthetic_bridge_test":@YES,
                     @"original_game_renderer_verified":@NO};
