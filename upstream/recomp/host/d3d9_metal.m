@@ -78,7 +78,14 @@ static id<MTLCommandQueue> queue;
 static CAMetalLayer *layer;
 #ifdef FNV_IOS_RUNTIME_PROBE
 static unsigned ios_probe_completed_frames;
+static unsigned ios_probe_verified_pixels;
+static BOOL ios_probe_check_pixel;
+static uint32_t ios_probe_expected_color;
 unsigned fnv_ios_probe_completed_frames(void) { return ios_probe_completed_frames; }
+unsigned fnv_ios_probe_verified_pixels(void) { return ios_probe_verified_pixels; }
+void fnv_ios_probe_expect_pixel(uint32_t color) {
+    ios_probe_expected_color=color;ios_probe_check_pixel=YES;
+}
 #endif
 
 // iOS presents through CoreAnimation's display cadence; the macOS-only
@@ -2671,10 +2678,38 @@ static void d3d_backend_present_impl(D3DState *s) {
 #ifdef FNV_IOS_RUNTIME_PROBE
         // The probe runs without frame interpolation. Wait for actual GPU
         // completion, not just a successful HRESULT from the guest shim.
+        id<MTLBuffer> sample=nil;
+        if(ios_probe_check_pixel&&final_tex&&final_tex.sampleCount==1&&
+           final_tex.pixelFormat==MTLPixelFormatBGRA8Unorm){
+            sample=[dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+            if(sample){
+                id<MTLBlitCommandEncoder> readback=[cmd blitCommandEncoder];
+                if(readback){
+                    [readback copyFromTexture:final_tex sourceSlice:0 sourceLevel:0
+                        sourceOrigin:MTLOriginMake(final_tex.width/2,final_tex.height/2,0)
+                        sourceSize:MTLSizeMake(1,1,1) toBuffer:sample destinationOffset:0
+                        destinationBytesPerRow:256 destinationBytesPerImage:256];
+                    [readback endEncoding];
+                }else sample=nil;
+            }
+        }
         id<MTLCommandBuffer> probeCommand = cmd;
         flush_cmd(1, 1);
-        if (drawable && final_tex && probeCommand.status == MTLCommandBufferStatusCompleted)
+        if (drawable && final_tex && probeCommand.status == MTLCommandBufferStatusCompleted){
             ++ios_probe_completed_frames;
+            if(sample&&sample.contents){
+                const uint8_t *p=sample.contents;
+                uint32_t color=ios_probe_expected_color;
+                int ok=1;
+                for(unsigned i=0;i<4;i++){
+                    int expected=(color>>(8u*i))&255u;
+                    int delta=(int)p[i]-expected;
+                    if(delta<-2||delta>2)ok=0;
+                }
+                if(ok)++ios_probe_verified_pixels;
+            }
+        }
+        ios_probe_check_pixel=NO;
 #else
         flush_cmd(0, 1);
 #endif
