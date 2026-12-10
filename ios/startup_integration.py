@@ -402,7 +402,7 @@ static NSDictionary *prepareOriginalImage(NSURL *gameRoot) {
                 r[@"entry_imports_completed"]=completed;
                 r[@"entry_imports_completed_count"]=@(count);
                 r[@"entry_import_limit"]=@512;
-                if(code==90)r[@"entry_stop_target"]=entryImportDescription(stop);
+                if(code==90||code==92)r[@"entry_stop_target"]=entryImportDescription(stop);
                 r[@"entry_probe_boundary_reached"]=@(code==90);
                 r[@"original_entry_called"]=@(code>=0);
                 r[@"original_game_executed"]=@NO;
@@ -486,7 +486,7 @@ def adapt_app(app):
                 [result[@"entry_preparation_passed"] boolValue]?@"YES":@"INCOMPLETE",
                 result[@"entry_imports_completed_count"]?:@0,
                 result[@"entry_requested_export"]?:result[@"entry_stop_target"][@"name"]?:@"none / unresolved",
-                [result[@"menu_resources"][@"index_valid"] boolValue]?([result[@"menu_resources"][@"mainmenu_entries"] unsignedIntValue]==1?([result[@"menu_resources"][@"swf_header_valid"] boolValue]?@"SWF header valid":@"mainmenu found, payload unverified"):@"mainmenu not confirmed"):@"index unverified",
+                [result[@"menu_resources"][@"index_valid"] boolValue]?([result[@"menu_resources"][@"mainmenu_entries"] unsignedIntValue]==1?([result[@"menu_resources"][@"swf_header_valid"] boolValue]?@"SWF header valid":@"startmenu found, payload unverified"):@"startmenu not confirmed"):@"index unverified",
                 result[@"d3d9_metal_bridge"][@"state"]?:@"not tested",result[@"d3d9_metal_bridge"][@"completed_frames"]?:@0,
                 result[@"error"]?:@"Game launch blocked",
                 saved?@"EngineRuntimeDiagnostics.json saved":@"Diagnostic write failed"];
