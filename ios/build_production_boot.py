@@ -158,7 +158,7 @@ def main():
     if a.out.is_symlink() or not all(outside(out,x) for x in (ROOT,a.exe.resolve().parent,a.generated.resolve(),a.archive.resolve().parent,a.compile_report.resolve().parent,a.link_report.resolve().parent)):
         p.error("Output must be independent of repository and inputs")
     out.mkdir(parents=True,exist_ok=True)
-    report=dict(version="0.8.7" if a.startup_probe else "0.8.2",target=TARGET,production_executable_linked=False,
+    report=dict(version="0.9.0" if a.startup_probe else "0.8.2",target=TARGET,production_executable_linked=False,
                 original_game_executed=False,authentication_verified=False,
                 device_execution_verified=False,game_build_ready=False,ipa_created=False,
                 blockers=["supported_authentication_not_established","production_guest_mapping_not_verified",
@@ -186,7 +186,7 @@ def main():
                           steam_import_count=plan['authentication_import_count'],tls_template_bytes=plan['tls']['size'],
                           tls_zero_fill_bytes=plan['tls']['zero'],tls_callback_count=len(callbacks),
                           missing_tls_callback_symbols=sum('_g_'+format(v,'x') not in expected for v in callbacks),
-                          native_mapping_executed=False,native_iat_binding_executed=False,runtime_import_tests_executed=False,entry_stack_prepared=False,resource_routing_executed=False,original_entry_called=False,authentication_provider_available=False)
+                          native_mapping_executed=False,native_iat_binding_executed=False,runtime_import_tests_executed=False,entry_stack_prepared=False,resource_routing_executed=False,original_entry_called=False,entry_probe_executed=False,authentication_provider_available=False)
         report.update(archive_provenance_verified=True,previous_link_verified=True,
                       native_dispatch_entries=len(expected),tls_directory_present=bool(pe.directory(9)[0]),
                       delay_import_directory_present=bool(pe.directory(13)[0]),static_and_delay_import_count=len(imports))
@@ -235,7 +235,7 @@ def main():
                             CFBundleIdentifier="org.skyrimnative.startupprobe",
                             CFBundleName="Skyrim Startup Probe",
                             CFBundleDisplayName="Skyrim Startup Probe",
-                            CFBundleShortVersionString="0.8.7",CFBundleVersion="16")
+                            CFBundleShortVersionString="0.9.0",CFBundleVersion="17")
                 ipa=out/"SkyrimNative-StartupProbe.ipa"
                 temporary=out/"SkyrimNative-StartupProbe.tmp"
                 prefix="Payload/SkyrimNativeStartupProbe.app/"
