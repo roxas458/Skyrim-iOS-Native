@@ -636,7 +636,8 @@ ShimFn host_kernel32_exact(const char *name){
     static const char *const sync_names[]={"InitializeCriticalSection","InitializeCriticalSectionAndSpinCount",
         "InitializeCriticalSectionEx","DeleteCriticalSection","EnterCriticalSection","LeaveCriticalSection",
         "TryEnterCriticalSection","InitializeSListHead","InterlockedIncrement","InterlockedDecrement",
-        "InterlockedExchange","InterlockedExchangeAdd","InterlockedCompareExchange"};
+        "InterlockedExchange","InterlockedExchangeAdd","InterlockedCompareExchange",
+        "MultiByteToWideChar","WideCharToMultiByte"};
     for(unsigned i=0;i<sizeof sync_names/sizeof *sync_names;i++)
         if(!strcmp(sync_names[i],name))return host_find_shim("kernel32.dll",name);
     return NULL;
