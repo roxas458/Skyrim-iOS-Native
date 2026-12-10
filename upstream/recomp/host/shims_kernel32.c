@@ -65,6 +65,9 @@ void host_init_args(int argc, char **argv) {
 // TEB list valid for threads that have already exited.
 static pthread_mutex_t tls_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t tls_used[TLS_SLOTS];
+#ifdef FNV_IOS_BOOT_PROBE
+static uint8_t fls_owned[TLS_SLOTS];
+#endif
 static uint32_t *tls_tebs;
 static size_t tls_nteb, tls_cap;
 static void tls_register_teb(uint32_t teb) {
@@ -193,15 +196,25 @@ SHIM(FreeLibrary_) { RET(c, 1, 1); }
 SHIM(GetProcAddress_) {
     uint32_t h = ARG(c, 0), pn = ARG(c, 1);
 #ifdef FNV_IOS_BOOT_PROBE
-    // The diagnostic policy has already validated the bounded string and handle.
+    // Only actual, explicitly supported kernel32 exports may enter the guest table.
     if(h==MOD_BASE&&pn>=0x10000u){
+        const char *name=GSTR(pn);
+        extern ShimFn host_kernel32_exact(const char *);
+        extern int host_entry_probe_export_allowed(const char *);
+        if(!host_entry_probe_export_allowed(name)){last_error=127;RET(c,0,2);return;}
+        ShimFn fn=host_kernel32_exact(name);
+        if(!fn){last_error=127;RET(c,0,2);return;}
         for(int i=0;i<host_import_count&&i<MAX_IMPORTS;i++){
             HostImport *hi=&host_imports[i];
-            if(hi->fn&&!strcasecmp(hi->dll,"kernel32.dll")&&!strcmp(hi->name,GSTR(pn))){
+            if(hi->fn==fn&&!strcasecmp(hi->dll,"kernel32.dll")&&!strcmp(hi->name,name)){
                 RET(c,IMPORT_THUNK_BASE+4u*(uint32_t)i,2);return;
             }
         }
-        last_error=127;RET(c,0,2);return;
+        if(host_import_count<0||host_import_count>=MAX_IMPORTS){last_error=8;RET(c,0,2);return;}
+        HostImport *hi=&host_imports[host_import_count];
+        snprintf(hi->dll,sizeof hi->dll,"kernel32.dll");
+        snprintf(hi->name,sizeof hi->name,"%s",name);hi->fn=fn;
+        RET(c,IMPORT_THUNK_BASE+4u*(uint32_t)host_import_count++,2);return;
     }
 #endif
     char name[96];
@@ -402,7 +415,11 @@ SHIM(TlsAlloc_) {
     RET(c, r, 0);
 }
 SHIM(TlsFree_) {
-    uint32_t ok = tls_release_slot(ARG(c, 0));
+    uint32_t i=ARG(c,0);
+#ifdef FNV_IOS_BOOT_PROBE
+    if(i>=TLS_SLOTS||fls_owned[i]){last_error=87;RET(c,0,1);return;}
+#endif
+    uint32_t ok = tls_release_slot(i);
     if (!ok) last_error = 87;                                // ERROR_INVALID_PARAMETER
     RET(c, ok, 1);
 }
@@ -410,7 +427,7 @@ SHIM(TlsGetValue_) {
     uint32_t i = ARG(c, 0);
     if (i >= TLS_SLOTS) { last_error = 87; RET(c, 0, 1); return; }
 #ifdef FNV_IOS_BOOT_PROBE
-    pthread_mutex_lock(&tls_mu);int valid=tls_used[i];pthread_mutex_unlock(&tls_mu);
+    pthread_mutex_lock(&tls_mu);int valid=tls_used[i]&&!fls_owned[i];pthread_mutex_unlock(&tls_mu);
     if(!valid){last_error=87;RET(c,0,1);return;}
 #endif
     last_error = 0; RET(c, G32(REG(c, 272) + 0xE10 + 4 * i), 1);
@@ -419,42 +436,95 @@ SHIM(TlsSetValue_) {
     uint32_t i = ARG(c, 0);
     if (i >= TLS_SLOTS) { last_error = 87; RET(c, 0, 2); return; }
 #ifdef FNV_IOS_BOOT_PROBE
-    pthread_mutex_lock(&tls_mu);int valid=tls_used[i];pthread_mutex_unlock(&tls_mu);
+    pthread_mutex_lock(&tls_mu);int valid=tls_used[i]&&!fls_owned[i];pthread_mutex_unlock(&tls_mu);
     if(!valid){last_error=87;RET(c,0,2);return;}
 #endif
     P32(REG(c, 272) + 0xE10 + 4 * i, ARG(c, 1)); RET(c, 1, 2);
 }
 SHIM(FlsAlloc_) {
-    (void)ARG(c, 0);
+#ifdef FNV_IOS_BOOT_PROBE
+    if(ARG(c,0)){last_error=87;RET(c,UINT32_MAX,1);return;}
+#endif
     uint32_t r = tls_take_slot();
+#ifdef FNV_IOS_BOOT_PROBE
+    if(r<TLS_SLOTS)fls_owned[r]=1;
+#endif
     if (r == 0xFFFFFFFFu) { last_error = 8; fprintf(stderr, "[tls] FlsAlloc: all %d slots in use\n", TLS_SLOTS); }
     RET(c, r, 1);
 }
 SHIM(FlsFree_) {
-    uint32_t ok = tls_release_slot(ARG(c, 0));
+    uint32_t i=ARG(c,0);
+#ifdef FNV_IOS_BOOT_PROBE
+    if(i>=TLS_SLOTS||!fls_owned[i]){last_error=87;RET(c,0,1);return;}
+    fls_owned[i]=0;
+#endif
+    uint32_t ok = tls_release_slot(i);
     if (!ok) last_error = 87;
     RET(c, ok, 1);
 }
 SHIM(FlsGetValue_) {
     uint32_t i = ARG(c, 0);
-    if (i >= TLS_SLOTS) { last_error = 87; RET(c, 0, 1); return; }
+    if (i >= TLS_SLOTS
+#ifdef FNV_IOS_BOOT_PROBE
+        ||!fls_owned[i]||!tls_used[i]
+#endif
+    ) { last_error = 87; RET(c, 0, 1); return; }
     last_error = 0; RET(c, G32(REG(c, 272) + 0xE10 + 4 * i), 1);
 }
 SHIM(FlsSetValue_) {
     uint32_t i = ARG(c, 0);
-    if (i >= TLS_SLOTS) { last_error = 87; RET(c, 0, 2); return; }
+    if (i >= TLS_SLOTS
+#ifdef FNV_IOS_BOOT_PROBE
+        ||!fls_owned[i]||!tls_used[i]
+#endif
+    ) { last_error = 87; RET(c, 0, 2); return; }
     P32(REG(c, 272) + 0xE10 + 4 * i, ARG(c, 1)); RET(c, 1, 2);
 }
 
 // environment / code pages / startup info
+#ifdef FNV_IOS_BOOT_PROBE
+// Guest-local environment, independent of host credentials and environment.
+static const char probe_env[]="SystemRoot=C:\\Windows\0TEMP=C:\\Temp\0TMP=C:\\Temp\0";
+static uint32_t env_ptr[16];static uint8_t env_wide[16];
+static uint32_t probe_env_get(int wide){
+    for(unsigned i=0;i<16;i++)if(!env_ptr[i]){
+        uint32_t p=gmalloc(sizeof probe_env*(wide?2u:1u));if(!p)return 0;
+        for(unsigned j=0;j<sizeof probe_env;j++){
+            if(wide){uint16_t ch=(uint8_t)probe_env[j];memcpy(MEM+p+j*2,&ch,2);}
+            else MEM[p+j]=(uint8_t)probe_env[j];
+        }
+        env_ptr[i]=p;env_wide[i]=wide;return p;
+    }
+    last_error=8;return 0;
+}
+static uint32_t probe_env_free(uint32_t p,int wide){
+    for(unsigned i=0;i<16;i++)if(p&&env_ptr[i]==p&&env_wide[i]==wide){
+        gfree(p);env_ptr[i]=0;return 1;
+    }
+    last_error=87;return 0;
+}
+SHIM(GetEnvironmentStringsW_) { RET(c,probe_env_get(1),0); }
+SHIM(GetEnvironmentStrings_) { RET(c,probe_env_get(0),0); }
+SHIM(GetEnvironmentStringsA_) { RET(c,probe_env_get(0),0); }
+SHIM(FreeEnvironmentStringsW_) { RET(c,probe_env_free(ARG(c,0),1),1); }
+SHIM(FreeEnvironmentStringsA_) { RET(c,probe_env_free(ARG(c,0),0),1); }
+#else
 SHIM(GetEnvironmentStringsW_) { uint32_t p = gmalloc(4); RET(c, p, 0); }
 SHIM(GetEnvironmentStrings_) { uint32_t p = gmalloc(2); RET(c, p, 0); }
 SHIM(FreeEnvironmentStringsW_) { RET(c, 1, 1); }
 SHIM(FreeEnvironmentStringsA_) { RET(c, 1, 1); }
+SHIM(GetEnvironmentStringsA_) { GetEnvironmentStrings_(c); }
+#endif
 SHIM(GetACP_) { RET(c, 1252, 0); }
 SHIM(GetOEMCP_) { RET(c, 437, 0); }
 SHIM(GetCPInfo_) { uint32_t p = ARG(c, 1); memset(MEM + p, 0, 20); P32(p, 1); MEM[p + 4] = '?'; RET(c, 1, 2); }
-SHIM(IsValidCodePage_) { RET(c, 1, 1); }
+SHIM(IsValidCodePage_) {
+#ifdef FNV_IOS_BOOT_PROBE
+    uint32_t cp=ARG(c,0);RET(c,cp==437||cp==1252,1);
+#else
+    RET(c,1,1);
+#endif
+}
 SHIM(GetStartupInfoA_) { uint32_t p = ARG(c, 0); memset(MEM + p, 0, 68); P32(p, 68); RET(c, 0, 1); }
 SHIM(GetStartupInfoW_) { uint32_t p = ARG(c, 0); memset(MEM + p, 0, 68); P32(p, 68); RET(c, 0, 1); }
 SHIM(GetStdHandle_) { RET(c, 0x10 + (ARG(c, 0) & 3), 1); }
@@ -507,7 +577,7 @@ static const Shim kernel32[] = {
     E(HeapCreate) E(GetProcessHeap) E(HeapDestroy) E(HeapAlloc) E(HeapFree) E(HeapReAlloc) E(HeapSize) E(LocalAlloc)
     E(VirtualAlloc) E(VirtualFree) E(VirtualQuery) E(TlsAlloc) E(TlsFree) E(TlsGetValue) E(TlsSetValue)
     E(FlsAlloc) E(FlsFree) E(FlsGetValue) E(FlsSetValue)
-    E(GetEnvironmentStringsW) E(GetEnvironmentStrings) E(FreeEnvironmentStringsW) E(FreeEnvironmentStringsA)
+    E(GetEnvironmentStringsW) E(GetEnvironmentStrings) E(GetEnvironmentStringsA) E(FreeEnvironmentStringsW) E(FreeEnvironmentStringsA)
     E(GetACP) E(GetOEMCP) E(GetCPInfo) E(IsValidCodePage) E(GetStartupInfoA) E(GetStartupInfoW)
     E(GetStdHandle) E(GetFileType) E(SetHandleCount) E(SetUnhandledExceptionFilter)
     E(UnhandledExceptionFilter) E(SetConsoleCtrlHandler) E(OutputDebugStringA) E(OutputDebugStringW)
@@ -517,6 +587,13 @@ static const Shim kernel32[] = {
 #undef E
 };
 
+#ifdef FNV_IOS_BOOT_PROBE
+ShimFn host_kernel32_exact(const char *name){
+    for(size_t i=0;i<sizeof kernel32/sizeof *kernel32;i++)
+        if(!strcmp(kernel32[i].name,name))return kernel32[i].fn;
+    return NULL;
+}
+#endif
 typedef struct { const Shim *list; int count; } ShimTable;
 #ifdef FNV_GAME_SKYRIM
 extern const ShimTable sync_shims, file_shims, text_shims, win_shims, steam_shims, wsock_shims, dinput_shims, dsound_shims, d3d9_shims, d3dx_shims, xinput_shims, media_shims, mmio_shims, xaudio_shims;
