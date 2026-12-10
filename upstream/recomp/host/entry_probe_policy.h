@@ -34,7 +34,7 @@ static int entry_probe_stack_out(uint32_t p,uint64_t n,uint32_t bottom,uint32_t 
     return p&&n&&p>=bottom&&(uint64_t)p+n<=top&&
         !((uint64_t)p+n>sp&&p<(uint64_t)sp+frame);
 }
-enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14 };
+enum { PROBE_NO_ARGS=0, PROBE_OUT64=1, PROBE_STARTUPINFO=2, PROBE_SCALAR=3, PROBE_THREE_ARGS=4, PROBE_FOUR_ARGS=5, PROBE_TWO_ARGS=6, PROBE_MODULE_A=7, PROBE_MODULE_W=8, PROBE_PROC=9, PROBE_FILENAME_A=10, PROBE_FILENAME_W=11, PROBE_SYSDIR=12, PROBE_CPINFO=13, PROBE_FLS_ALLOC=14, PROBE_VM_ALLOC=15, PROBE_VM_FREE=16 };
 static int entry_probe_name_kind(const char *name){
     if(!name||!*name)return -1;
     if(!strcmp(name,"GetCurrentProcessId")||!strcmp(name,"GetCurrentThreadId")||
@@ -53,6 +53,8 @@ static int entry_probe_name_kind(const char *name){
        !strcmp(name,"FreeEnvironmentStringsW")||!strcmp(name,"IsValidCodePage"))return PROBE_SCALAR;
     if(!strcmp(name,"TlsSetValue")||!strcmp(name,"FlsSetValue"))return PROBE_TWO_ARGS;
     if(!strcmp(name,"FlsAlloc"))return PROBE_FLS_ALLOC;
+    if(!strcmp(name,"VirtualAlloc"))return PROBE_VM_ALLOC;
+    if(!strcmp(name,"VirtualFree"))return PROBE_VM_FREE;
     if(!strcmp(name,"GetModuleHandleA"))return PROBE_MODULE_A;
     if(!strcmp(name,"GetModuleHandleW"))return PROBE_MODULE_W;
     if(!strcmp(name,"GetProcAddress"))return PROBE_PROC;
@@ -81,8 +83,8 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
     if(!c||!MEM||kind<0||bottom>=top)return 0;
     uint32_t sp=REG(c,R_ESP);
     unsigned frame=kind==PROBE_NO_ARGS?4u:
-        (kind==PROBE_THREE_ARGS||kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W)?16u:
-        kind==PROBE_FOUR_ARGS?20u:
+        (kind==PROBE_THREE_ARGS||kind==PROBE_VM_FREE||kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W)?16u:
+        (kind==PROBE_FOUR_ARGS||kind==PROBE_VM_ALLOC)?20u:
         (kind==PROBE_TWO_ARGS||kind==PROBE_PROC||kind==PROBE_SYSDIR||kind==PROBE_CPINFO)?12u:8u;
     if(sp<bottom||(uint64_t)sp+frame>top)return 0;
     unsigned size=kind==PROBE_OUT64?8u:kind==PROBE_STARTUPINFO?ENTRY_PROBE_STARTUPINFO_SIZE:0u;
@@ -108,6 +110,8 @@ static int entry_probe_import_permitted(CPU *c,uint32_t address,uint32_t bottom,
         int k=entry_probe_name_kind(name);
         return k>=0&&k!=PROBE_PROC;
     }
+    if(kind==PROBE_VM_ALLOC)return !G32(sp+4)&&G32(sp+8)>0&&G32(sp+8)<=8u*1024u*1024u&&G32(sp+12)==0x3000u&&G32(sp+16)==4u;
+    if(kind==PROBE_VM_FREE)return G32(sp+4)&&!G32(sp+8)&&G32(sp+12)==0x8000u;
     if(kind==PROBE_FLS_ALLOC)return G32(sp+4)==0; // callback lifecycle not implemented yet
     if(kind==PROBE_FILENAME_A||kind==PROBE_FILENAME_W){
         uint32_t h=G32(sp+4),p=G32(sp+8),n=G32(sp+12);
