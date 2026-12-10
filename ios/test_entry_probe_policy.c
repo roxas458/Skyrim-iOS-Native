@@ -79,8 +79,18 @@ static void test_sync(void){
     unsigned char out[38];memset(out,0xaa,sizeof out);probe_system_info(out+1);
     assert(out[0]==0xaa&&out[37]==0xaa&&out[6]==16&&out[21]==1);
 }
+static void test_text(void){
+    for(unsigned i=0;i<256;i++){
+        int used=0;
+        assert(probe_cp1252_encode(probe_cp1252_decode((uint8_t)i),'?',&used)==i&&!used);
+    }
+    assert(probe_cp1252_decode(0x80)==0x20ac);
+    int used=0;assert(probe_cp1252_encode(0x0410,'?',&used)=='?'&&used);
+    assert(probe_text_overlap(100,4,103,2));
+    assert(!probe_text_overlap(100,4,104,2));
+}
 int main(void){
-    test_pointer();test_version();test_sync();
+    test_pointer();test_version();test_sync();test_text();
     uint8_t bytes[1024]={0};MEM=bytes;
     CPU cpu={0};SETREG(&cpu,R_ESP,512);
     const char *names[]={"GetCurrentProcessId","QueryPerformanceCounter","GetStartupInfoA","GetStartupInfoW",
@@ -88,7 +98,7 @@ int main(void){
         "HeapCreate","HeapAlloc","HeapFree","HeapSize","HeapReAlloc","HeapDestroy","GetProcessHeap","GetCommandLineA","GetCommandLineW","VirtualAlloc","LoadLibraryA",
         "GetModuleHandleA","GetModuleHandleW","GetModuleFileNameA","GetModuleFileNameW",
         "GetSystemDirectoryW","GetCPInfo","TlsAlloc","TlsGetValue","TlsSetValue","TlsFree",
-        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW","GetSystemInfo","InitializeCriticalSection","InitializeCriticalSectionEx","InterlockedCompareExchange"};
+        "FlsAlloc","FlsFree","FlsGetValue","FlsSetValue","GetEnvironmentStringsW","FreeEnvironmentStringsW","VirtualFree","GetVersionExA","GetVersionExW","GetSystemInfo","InitializeCriticalSection","InitializeCriticalSectionEx","InterlockedCompareExchange","MultiByteToWideChar","WideCharToMultiByte"};
     host_import_count=sizeof names/sizeof names[0];
     for(int i=0;i<host_import_count;i++){
         snprintf(host_imports[i].dll,sizeof host_imports[i].dll,"%s",i==11?"steam_api.dll":"kernel32.dll");
@@ -117,7 +127,16 @@ int main(void){
     for(unsigned i=10;i<=12;i++)assert(!permitted(&cpu,i));
     for(unsigned i=13;i<=21;i++)assert(permitted(&cpu,i));
     for(unsigned i=22;i<=23;i++)assert(!permitted(&cpu,i));
-    assert(!permitted(&cpu,47));
+    assert(!permitted(&cpu,49));
+    P32(516,1252);P32(520,0);P32(524,300);P32(528,2);P32(532,600);P32(536,2);
+    assert(permitted(&cpu,47));assert(permitted(&cpu,48));
+    P32(532,300);assert(!permitted(&cpu,47));assert(!permitted(&cpu,48));
+    P32(532,600);P32(536,0);assert(permitted(&cpu,47));
+    P32(516,65001);assert(!permitted(&cpu,47));
+    P32(516,1252);P32(528,0);assert(!permitted(&cpu,47));
+    P32(528,0xffffffffu);bytes[300]=0x80;bytes[301]=0;assert(permitted(&cpu,47));
+    P32(528,2);P32(536,2);P32(544,600);assert(!permitted(&cpu,48));P32(544,0);
+    P32(520,0);
     P32(516,600);assert(permitted(&cpu,43));assert(permitted(&cpu,44));
     P32(524,1);assert(!permitted(&cpu,45));P32(524,0);assert(permitted(&cpu,45));
     assert(permitted(&cpu,46));
