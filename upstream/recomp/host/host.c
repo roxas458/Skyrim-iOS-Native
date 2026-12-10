@@ -41,6 +41,9 @@ static _Thread_local const char *entry_probe_reason;
 static _Thread_local char entry_probe_export[96];
 static _Thread_local char entry_probe_export_trace[ENTRY_PROBE_MAX_IMPORTS][96];
 int host_entry_probe_export_allowed(const char *name){int k=entry_probe_name_kind(name);return k>=0&&k!=PROBE_PROC;}
+int host_entry_probe_static_import_supported(const char *dll,const char *name){
+    return dll&&name&&!strcasecmp(dll,"kernel32.dll")&&entry_probe_name_kind(name)>=0;
+}
 const char *host_entry_probe_requested_export(void){return entry_probe_export;}
 const char *host_entry_probe_export_at(unsigned i){return i<entry_probe_completed?entry_probe_export_trace[i]:"";}
 static void entry_probe_capture_export(CPU *c,uint32_t addr,char *out){
