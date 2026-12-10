@@ -175,6 +175,7 @@ int main(void){
     P32(516,0x40000000);P32(520,0);P32(524,0x8000);assert(permitted(&cpu,40));
     P32(520,4096);assert(!permitted(&cpu,40));
     P32(516,0);assert(permitted(&cpu,34));P32(516,0x400000);assert(!permitted(&cpu,34));
+    P32(516,64);assert(permitted(&cpu,34)); /* resolver additionally checks native body */
     for(unsigned i=35;i<=39;i++)assert(permitted(&cpu,i));
     P32(516,0);P32(520,600);P32(524,32);
     assert(permitted(&cpu,26));assert(permitted(&cpu,27));
