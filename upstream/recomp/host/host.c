@@ -31,6 +31,7 @@ static _Thread_local CPU *import_cpu;
 // Bounded original image dispatch plus validated CRT imports.
 // Unknown external calls and authentication remain outside the probe.
 static _Thread_local int entry_probe_active, entry_probe_initial;
+static _Thread_local unsigned entry_probe_callback_depth;
 static _Thread_local uint32_t entry_probe_expected;
 static _Thread_local uint32_t entry_probe_bottom,entry_probe_top;
 static _Thread_local uint32_t entry_probe_trace[ENTRY_PROBE_MAX_IMPORTS];
@@ -72,6 +73,27 @@ static int entry_probe_allows_import(CPU *c,uint32_t addr){
     return entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS&&entry_probe_import_permitted(c,addr,entry_probe_bottom,entry_probe_top);
 }
 extern int rt_has_fn(uint32_t);
+int host_entry_probe_callback_allowed(uint32_t cb){
+    return entry_probe_active&&probe_image_lo&&cb>=probe_image_lo&&
+        (uint64_t)cb<probe_image_hi&&rt_has_fn(cb);
+}
+void host_entry_probe_fls_callback(CPU *c,uint32_t cb,uint32_t value){
+    uint32_t esp=REG(c,R_ESP);
+    if(!host_entry_probe_callback_allowed(cb)||entry_probe_callback_depth>=4||
+       esp<entry_probe_bottom||esp-entry_probe_bottom<64||esp>=entry_probe_top){
+        entry_probe_reason="fls_callback_target_or_stack_unavailable";rt_trap(c,92,cb);
+    }
+    CPU original=*c;
+    uint32_t sp=esp-64,saved0=G32(sp),saved1=G32(sp+4);
+    P32(sp,HOST_EXIT_THUNK);P32(sp+4,value);SETREG(c,R_ESP,sp);
+    entry_probe_callback_depth++;
+    rt_call(c,cb);
+    entry_probe_callback_depth--;
+    if(REG(c,R_ESP)!=sp+8){
+        entry_probe_reason="fls_callback_stack_mismatch";rt_trap(c,92,cb);
+    }
+    P32(sp,saved0);P32(sp+4,saved1);*c=original;
+}
 int host_entry_probe_boundary(CPU *c,uint32_t addr) {
     if(!entry_probe_active)return 0;
     if(entry_probe_initial&&addr==entry_probe_expected){
@@ -90,7 +112,7 @@ int host_entry_probe_boundary(CPU *c,uint32_t addr) {
     return 1;
 }
 int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
-    entry_probe_completed=0;entry_probe_native_calls=0;entry_probe_reason=NULL;entry_probe_export[0]=0;
+    entry_probe_completed=0;entry_probe_native_calls=0;entry_probe_callback_depth=0;entry_probe_reason=NULL;entry_probe_export[0]=0;
     if(!c||!MEM||!stop_address||entry_probe_active||!rt_has_fn(entry))return -1;
     uint32_t teb=REG(c,272);
     if(!teb||teb>0xffffffe4u||G32(teb+0x18)!=teb)return -1;
@@ -105,7 +127,7 @@ int host_probe_original_entry(CPU *c,uint32_t entry,uint32_t *stop_address) {
     int status;
     if(setjmp(jb)){status=trap_code;*stop_address=trap_addr;}
     else {rt_call(c,entry);status=0;*stop_address=0;}
-    entry_probe_active=0;entry_probe_initial=0;entry_probe_expected=0;
+    entry_probe_active=0;entry_probe_initial=0;entry_probe_expected=0;entry_probe_callback_depth=0;
     trap_jb=saved;import_cpu=saved_import;rt_budget=saved_budget;
     return status;
 }
@@ -196,12 +218,14 @@ void rt_import_call(CPU *c, uint32_t addr) {
                        G32(REG(c, R_ESP) + 4), G32(REG(c, R_ESP) + 8), G32(REG(c, R_ESP) + 12), G32(REG(c, R_ESP) + 16));
     CPU *previous_import=import_cpu;import_cpu=c;
 #ifdef FNV_IOS_BOOT_PROBE
+    char requested_export[96]={0};
     if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS)
-        entry_probe_capture_export(c,addr,entry_probe_export_trace[entry_probe_completed]);
+        entry_probe_capture_export(c,addr,requested_export);
 #endif
     hi->fn(c);
 #ifdef FNV_IOS_BOOT_PROBE
     if(entry_probe_active&&entry_probe_completed<ENTRY_PROBE_MAX_IMPORTS){
+        memcpy(entry_probe_export_trace[entry_probe_completed],requested_export,sizeof requested_export);
         entry_probe_trace[entry_probe_completed]=addr;
         entry_probe_eax[entry_probe_completed++]=REG(c,R_EAX);
     }
